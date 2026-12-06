@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     # Server settings
     host: str = Field(default="127.0.0.1")
     port: int = Field(default=8000, ge=1, le=65535)
-    cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
+    cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173,transcript-grab-production.up.railway.app")
     log_level: str = Field(default="INFO")
 
     @field_validator("openai_api_key", "openai_language", mode="before")
