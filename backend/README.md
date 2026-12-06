@@ -1,6 +1,6 @@
 # Meeting Transcriber Backend
 
-FastAPI + Faster-Whisper backend for real-time meeting transcription.
+FastAPI backend for real-time meeting transcription using Moonshine Voice (local) or OpenAI Realtime.
 
 ## Setup
 
@@ -22,7 +22,7 @@ copy .env.example .env
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-On first startup, Faster-Whisper downloads the configured model (default: `small`, CPU `int8`) to the local Hugging Face cache. No API key is required.
+On first startup with `ASR_ENGINE=moonshine`, Moonshine Voice downloads the configured model (default: `medium-streaming`) to the local cache. When using `ASR_ENGINE=openai`, set `OPENAI_API_KEY` in `backend/.env`.
 
 ## Endpoints
 
@@ -80,12 +80,11 @@ On first startup, Faster-Whisper downloads the configured model (default: `small
   ```
 - `session_stopping`: `{ "type": "session_stopping", "session_id": "sess-1234abcd5678" }`
 
-## Rolling-Window Strategy & Limitations
+## Streaming Strategy
 
-- The frontend streams 16 kHz mono `pcm_s16le` audio every `CHUNK_INTERVAL_MS` (default 2500 ms), avoiding container-header issues with partial WebM/Opus blobs.
-- The backend maintains a bounded rolling window (`WINDOW_SECONDS`, default 18s) and runs Faster-Whisper on a dedicated single-thread executor so inference never blocks the FastAPI event loop.
-- Segments whose `end_time` falls at least `FINALIZE_TAIL_SECONDS` (default 3.5s) behind the live audio edge are promoted to `transcript_final`, while `CONTEXT_OVERLAP_SECONDS` (default 1.0s) of prior audio is retained for boundary context.
-- **Limitation**: Because Faster-Whisper is non-streaming, very long uninterrupted utterances without pauses may stay provisional until a natural pause or `session_stopping` flush, and CPU `int8` inference speed depends on host CPU cores (if inference falls behind, intermediate triggers coalesce in the bounded queue while speech remains buffered up to `MAX_BUFFER_SECONDS`).
+- The frontend streams 16 kHz mono `pcm_s16le` audio every `CHUNK_INTERVAL_MS` (default 250 ms), avoiding container-header issues with partial WebM/Opus blobs.
+- For Moonshine Voice, the backend feeds chunks into a dedicated single-thread executor so inference never blocks the FastAPI event loop, bounded by `MAX_QUEUE_SIZE` and `MAX_BUFFER_SECONDS`.
+- For OpenAI Realtime, the backend relays audio chunks over a WebSocket connection to OpenAI and forwards partial/final transcript events back to the client.
 
 ## Running Tests
 

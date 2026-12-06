@@ -104,32 +104,25 @@ def create_app(
 
     @app.get("/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
-        engine = "faster_whisper" if service.uses_whisper else "moonshine"
         return HealthResponse(
             status="ok" if service.is_ready else "degraded",
-            engine=engine,
+            engine="moonshine",
             model_ready=service.is_ready,
-            model_name=app_settings.whisper_model if service.uses_whisper else app_settings.asr_model,
-            device=app_settings.whisper_device if service.uses_whisper else app_settings.asr_device,
-            compute_type=(
-                app_settings.whisper_compute_type if service.uses_whisper else "onnx-quantized"
-            ),
+            model_name=app_settings.asr_model,
+            device=app_settings.asr_device,
+            compute_type="onnx-quantized",
             active_session=manager.has_active_session,
             error=service.load_error,
         )
 
     @app.get("/api/config", response_model=ClientConfigResponse)
     async def client_config() -> ClientConfigResponse:
-        engine = (
-            "openai"
-            if app_settings.asr_engine == "openai"
-            else ("faster_whisper" if service.uses_whisper else "moonshine")
-        )
+        engine = "openai" if app_settings.asr_engine == "openai" else "moonshine"
         available_engines = {
             "moonshine": EngineStatus(
-                available=service.is_ready and not service.uses_whisper,
+                available=service.is_ready,
                 model_name=app_settings.asr_model,
-                error=service.load_error if not service.uses_whisper else None,
+                error=service.load_error,
             ),
             "openai": EngineStatus(
                 available=app_settings.openai_configured,
@@ -141,23 +134,6 @@ def create_app(
                 ),
             ),
         }
-        if service.uses_whisper:
-            available_engines["faster_whisper"] = EngineStatus(
-                available=service.is_ready,
-                model_name=app_settings.whisper_model,
-                error=service.load_error,
-            )
-
-        active_model = (
-            app_settings.whisper_model
-            if service.uses_whisper
-            else app_settings.active_model_name
-        )
-        active_lang = (
-            app_settings.whisper_language
-            if service.uses_whisper
-            else app_settings.active_language
-        )
 
         return ClientConfigResponse(
             engine=engine,
@@ -165,8 +141,8 @@ def create_app(
             chunk_interval_ms=app_settings.chunk_interval_ms,
             audio_format="pcm_s16le",
             channels=1,
-            model_name=active_model,
-            language=active_lang,
+            model_name=app_settings.active_model_name,
+            language=app_settings.active_language,
             max_queue_size=app_settings.max_queue_size,
             available_engines=available_engines,
         )

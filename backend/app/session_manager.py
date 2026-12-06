@@ -10,7 +10,7 @@ import uuid
 
 import numpy as np
 
-from .audio_processor import RollingAudioBuffer, decode_audio_chunk
+from .audio_processor import decode_audio_chunk
 from .config import Settings
 from .openai_realtime import OpenAIRealtimeSession, WsConnectFn
 from .transcription_service import (
@@ -54,13 +54,6 @@ class TranscriptionSession:
         self.transcription_service = transcription_service
         self.send_message = send_message
 
-        self.buffer = RollingAudioBuffer(
-            sample_rate=settings.target_sample_rate,
-            window_seconds=settings.window_seconds,
-            context_overlap_seconds=settings.context_overlap_seconds,
-            max_buffer_seconds=settings.max_buffer_seconds,
-        )
-        self.queue: asyncio.Queue[Optional[float]] = asyncio.Queue(maxsize=settings.max_queue_size)
         self._audio_chunks: Deque[Tuple[np.ndarray, float]] = deque()
         self._audio_buffered_samples: int = 0
         self._audio_event = asyncio.Event()
@@ -78,20 +71,13 @@ class TranscriptionSession:
     def start(self) -> None:
         """Start the background transcription worker task."""
         if self._worker_task is None:
-            loop_coro = (
-                self._whisper_worker_loop()
-                if self.transcription_service.uses_whisper
-                else self._moonshine_worker_loop()
-            )
             self._worker_task = asyncio.create_task(
-                loop_coro, name=f"session-worker-{self.session_id}"
+                self._moonshine_worker_loop(), name=f"session-worker-{self.session_id}"
             )
 
     @property
     def queue_depth(self) -> int:
         """Current number of queued transcription items."""
-        if self.transcription_service.uses_whisper:
-            return self.queue.qsize()
         return len(self._audio_chunks)
 
     def ingest_audio(
@@ -119,33 +105,7 @@ class TranscriptionSession:
         self.stats.chunks_received += 1
         self._total_audio_seconds += duration
 
-        if not self.transcription_service.uses_whisper:
-            return self._enqueue_moonshine_audio(samples, duration)
-
-        self.buffer.append(samples)
-        if self.buffer.untranscribed_seconds >= self.settings.min_transcribe_seconds:
-            arrival_ts = time.perf_counter()
-            if self.queue.full():
-                # Coalesce backpressure: drop the oldest trigger so the worker
-                # processes the latest rolling window without losing buffered speech.
-                try:
-                    self.queue.get_nowait()
-                    self.queue.task_done()
-                    self.stats.dropped_triggers += 1
-                    logger.warning(
-                        "Session %s queue full (max=%d); coalesced oldest inference trigger (total_dropped=%d)",
-                        self.session_id,
-                        self.settings.max_queue_size,
-                        self.stats.dropped_triggers,
-                    )
-                except asyncio.QueueEmpty:
-                    pass
-            try:
-                self.queue.put_nowait(arrival_ts)
-            except asyncio.QueueFull:
-                pass
-
-        return duration
+        return self._enqueue_moonshine_audio(samples, duration)
 
     def _enqueue_moonshine_audio(self, samples: np.ndarray, duration: float) -> float:
         """Enqueue decoded PCM samples into a bounded, strictly chronological buffer."""
@@ -190,34 +150,19 @@ class TranscriptionSession:
             }
         )
 
-        if self.transcription_service.uses_whisper:
-            # Drain queued intermediate triggers; the final flush will process the full tail.
-            while not self.queue.empty():
-                try:
-                    self.queue.get_nowait()
-                    self.queue.task_done()
-                except asyncio.QueueEmpty:
-                    break
-            await self.queue.put(None)
-        else:
-            # Preserve all queued audio chunks so Moonshine transcribes them before stopping.
-            self._moonshine_stop_requested = True
-            self._audio_event.set()
+        # Preserve all queued audio chunks so Moonshine transcribes them before stopping.
+        self._moonshine_stop_requested = True
+        self._audio_event.set()
 
         if self._worker_task is not None:
             await self._worker_task
 
         await self._flush_remaining_audio()
-        total_seconds = (
-            self.buffer.total_audio_seconds
-            if self.transcription_service.uses_whisper
-            else self._total_audio_seconds
-        )
         await self.send_message(
             {
                 "type": "session_completed",
                 "session_id": self.session_id,
-                "total_audio_seconds": round(total_seconds, 2),
+                "total_audio_seconds": round(self._total_audio_seconds, 2),
                 "total_segments": self.stats.final_segments_emitted,
             }
         )
@@ -303,122 +248,21 @@ class TranscriptionSession:
                     }
                 )
 
-    async def _whisper_worker_loop(self) -> None:
-        """Process queued Faster-Whisper triggers off the FastAPI event loop."""
-        loop = asyncio.get_running_loop()
-        while True:
-            arrival_ts = await self.queue.get()
-            try:
-                if arrival_ts is None:
-                    return
-
-                window = self.buffer.get_window()
-                if len(window.samples) == 0:
-                    continue
-
-                committed_time = self.buffer.committed_time
-                result: TranscriptionPassResult = await loop.run_in_executor(
-                    self.transcription_service.executor,
-                    self.transcription_service.transcribe_window,
-                    window,
-                    committed_time,
-                    self._partial_segment_id,
-                    False,
-                )
-
-                self.buffer.mark_transcribed(window.end_time)
-                self.buffer.advance_committed(result.new_committed_time)
-
-                latency_ms = round((time.perf_counter() - arrival_ts) * 1000.0, 1)
-                self.stats.total_processing_ms += result.processing_ms
-                self.stats.last_latency_ms = latency_ms
-
-                logger.info(
-                    "Session %s pass: audio=%.2fs proc=%.1fms latency=%.1fms queue=%d finals=%d",
-                    self.session_id,
-                    result.audio_duration_seconds,
-                    result.processing_ms,
-                    latency_ms,
-                    self.queue.qsize(),
-                    len(result.final_segments),
-                )
-
-                await self._emit_pass_result(result, latency_ms)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.exception("Transcription worker error in session %s: %s", self.session_id, exc)
-                await self.send_message(
-                    {
-                        "type": "error",
-                        "session_id": self.session_id,
-                        "code": "TRANSCRIPTION_ERROR",
-                        "message": f"Transcription failed: {exc}",
-                        "recoverable": True,
-                    }
-                )
-            finally:
-                self.queue.task_done()
-
     async def _flush_remaining_audio(self) -> None:
-        """Flush remaining audio from Moonshine stream or Faster-Whisper buffer."""
+        """Flush remaining audio from Moonshine stream."""
+        if self._stream_state is None:
+            return
         loop = asyncio.get_running_loop()
-
-        if not self.transcription_service.uses_whisper:
-            if self._stream_state is None:
-                return
-            t0 = time.perf_counter()
-            result = await loop.run_in_executor(
-                self.transcription_service.executor,
-                self.transcription_service.stop_stream,
-                self._stream_state,
-            )
-            latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-            logger.info(
-                "Session %s Moonshine flush: proc=%.1fms finals=%d",
-                self.session_id,
-                result.processing_ms,
-                len(result.final_segments),
-            )
-            await self._emit_pass_result(result, latency_ms, clearing_partial=True)
-            return
-
-        window = self.buffer.get_window()
-        if len(window.samples) == 0:
-            if self._had_partial:
-                await self.send_message(
-                    {
-                        "type": "transcript_partial",
-                        "session_id": self.session_id,
-                        "segment_id": self._partial_segment_id,
-                        "start_time": round(self.buffer.committed_time, 2),
-                        "end_time": round(self.buffer.buffer_end_time, 2),
-                        "text": "",
-                        "is_final": False,
-                        "language": None,
-                        "queue_depth": 0,
-                    }
-                )
-                self._had_partial = False
-            return
-
         t0 = time.perf_counter()
         result = await loop.run_in_executor(
             self.transcription_service.executor,
-            self.transcription_service.transcribe_window,
-            window,
-            self.buffer.committed_time,
-            self._partial_segment_id,
-            True,
+            self.transcription_service.stop_stream,
+            self._stream_state,
         )
-        self.buffer.mark_transcribed(window.end_time)
-        self.buffer.advance_committed(result.new_committed_time)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-
         logger.info(
-            "Session %s flush: audio=%.2fs proc=%.1fms finals=%d",
+            "Session %s Moonshine flush: proc=%.1fms finals=%d",
             self.session_id,
-            result.audio_duration_seconds,
             result.processing_ms,
             len(result.final_segments),
         )

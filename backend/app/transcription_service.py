@@ -1,39 +1,17 @@
-"""ASR model lifecycle and streaming/rolling-window transcription logic."""
+"""ASR model lifecycle and streaming transcription logic."""
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import logging
-import os
 from pathlib import Path
 import time
-from typing import Any, List, Optional, Protocol, Tuple
-import uuid
+from typing import Any, List, Optional, Protocol
 
 import numpy as np
 
-from .audio_processor import AudioWindow
 from .config import Settings
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class RawWord:
-    """Normalized word-level timestamp returned by Faster-Whisper."""
-
-    start: float
-    end: float
-    word: str
-
-
-@dataclass
-class RawTranscriptSegment:
-    """Normalized segment returned by Faster-Whisper."""
-
-    start: float
-    end: float
-    text: str
-    words: List[RawWord] = field(default_factory=list)
 
 
 @dataclass
@@ -58,13 +36,6 @@ class TranscriptionPassResult:
     processing_ms: float = 0.0
     audio_duration_seconds: float = 0.0
     new_committed_time: float = 0.0
-
-
-class WhisperBackend(Protocol):
-    """Protocol for Faster-Whisper model or test double."""
-
-    def transcribe(self, audio: np.ndarray, **kwargs: Any) -> Tuple[Any, Any]:
-        ...
 
 
 class MoonshineStreamBackend(Protocol):
@@ -164,31 +135,21 @@ class MoonshineStreamState:
 
 
 class TranscriptionService:
-    """Manages the shared ASR model (Moonshine Voice or Faster-Whisper rollback) off the event loop."""
+    """Manages the shared Moonshine Voice ASR model off the event loop."""
 
     def __init__(
         self,
         settings: Settings,
-        model: Optional[WhisperBackend] = None,
         transcriber: Optional[MoonshineTranscriberBackend] = None,
     ) -> None:
         self.settings = settings
-        self._model: Optional[WhisperBackend] = model
         self._transcriber: Optional[MoonshineTranscriberBackend] = transcriber
-        worker_prefix = "whisper-worker" if self.uses_whisper else "moonshine-worker"
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=worker_prefix)
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moonshine-worker")
         self._load_error: Optional[str] = None
-
-    @property
-    def uses_whisper(self) -> bool:
-        """Return True if Faster-Whisper rollback engine is active."""
-        return self._model is not None or self.settings.asr_engine == "faster_whisper"
 
     @property
     def is_ready(self) -> bool:
         """Return True if the configured ASR model is loaded and ready."""
-        if self.uses_whisper:
-            return self._model is not None
         return self._transcriber is not None
 
     @property
@@ -200,10 +161,7 @@ class TranscriptionService:
         """Load the configured ASR model once at startup."""
         if self.is_ready:
             return
-        if self.uses_whisper:
-            self._load_whisper_model()
-        else:
-            self._load_moonshine_model()
+        self._load_moonshine_model()
 
     def _load_moonshine_model(self) -> None:
         """Load the Moonshine Voice streaming model onto local CPU."""
@@ -260,38 +218,6 @@ class TranscriptionService:
         except Exception as exc:
             self._load_error = str(exc)
             logger.exception("Failed to load Moonshine Voice model: %s", exc)
-            raise
-
-    def _load_whisper_model(self) -> None:
-        """Load the Faster-Whisper rollback model once at startup."""
-        start = time.perf_counter()
-        logger.info(
-            "Loading Faster-Whisper model=%s device=%s compute_type=%s",
-            self.settings.whisper_model,
-            self.settings.whisper_device,
-            self.settings.whisper_compute_type,
-        )
-        try:
-            from faster_whisper import WhisperModel
-
-            cpu_threads = (
-                self.settings.whisper_cpu_threads
-                if self.settings.whisper_cpu_threads > 0
-                else min(8, os.cpu_count() or 4)
-            )
-
-            self._model = WhisperModel(
-                self.settings.whisper_model,
-                device=self.settings.whisper_device,
-                compute_type=self.settings.whisper_compute_type,
-                cpu_threads=cpu_threads,
-            )
-            self._load_error = None
-            elapsed_ms = (time.perf_counter() - start) * 1000.0
-            logger.info("Faster-Whisper model loaded in %.1f ms", elapsed_ms)
-        except Exception as exc:
-            self._load_error = str(exc)
-            logger.exception("Failed to load Faster-Whisper model: %s", exc)
             raise
 
     def shutdown(self) -> None:
@@ -391,181 +317,3 @@ class TranscriptionService:
             state.stream.close()
         except Exception as exc:
             logger.warning("Error closing Moonshine stream for %s: %s", state.session_id, exc)
-
-    def transcribe_window(
-        self,
-        window: AudioWindow,
-        committed_time: float,
-        partial_segment_id: str,
-        is_final_flush: bool = False,
-    ) -> TranscriptionPassResult:
-        """Run Faster-Whisper on an audio window and split into final vs partial updates."""
-        if self._model is None:
-            raise RuntimeError("Transcription model is not loaded")
-
-        if len(window.samples) == 0:
-            return TranscriptionPassResult(new_committed_time=committed_time)
-
-        t0 = time.perf_counter()
-        transcribe_kwargs: dict[str, Any] = {
-            "language": self.settings.whisper_language,
-            "beam_size": self.settings.whisper_beam_size,
-            "vad_filter": self.settings.whisper_vad_filter,
-            "condition_on_previous_text": False,
-            "word_timestamps": self.settings.whisper_word_timestamps,
-        }
-        if self.settings.whisper_vad_filter:
-            transcribe_kwargs["vad_parameters"] = {
-                "min_silence_duration_ms": 400,
-                "speech_pad_ms": 200,
-            }
-
-        segments_iter, info = self._model.transcribe(window.samples, **transcribe_kwargs)
-
-        raw_segments: List[RawTranscriptSegment] = []
-        for seg in segments_iter:
-            text = (getattr(seg, "text", "") or "").strip()
-            if text:
-                raw_words: List[RawWord] = []
-                for w in getattr(seg, "words", None) or []:
-                    w_text = getattr(w, "word", "") or ""
-                    if w_text.strip():
-                        raw_words.append(
-                            RawWord(
-                                start=float(getattr(w, "start", 0.0)),
-                                end=float(getattr(w, "end", 0.0)),
-                                word=w_text,
-                            )
-                        )
-                raw_segments.append(
-                    RawTranscriptSegment(
-                        start=float(getattr(seg, "start", 0.0)),
-                        end=float(getattr(seg, "end", 0.0)),
-                        text=text,
-                        words=raw_words,
-                    )
-                )
-
-        processing_ms = (time.perf_counter() - t0) * 1000.0
-        detected_language = getattr(info, "language", None) or self.settings.whisper_language
-
-        return self._partition_segments(
-            raw_segments=raw_segments,
-            window_start_time=window.start_time,
-            window_end_time=window.end_time,
-            committed_time=committed_time,
-            partial_segment_id=partial_segment_id,
-            detected_language=detected_language,
-            processing_ms=processing_ms,
-            audio_duration_seconds=window.duration_seconds,
-            is_final_flush=is_final_flush,
-        )
-
-    def _partition_segments(
-        self,
-        raw_segments: List[RawTranscriptSegment],
-        window_start_time: float,
-        window_end_time: float,
-        committed_time: float,
-        partial_segment_id: str,
-        detected_language: Optional[str],
-        processing_ms: float,
-        audio_duration_seconds: float,
-        is_final_flush: bool,
-    ) -> TranscriptionPassResult:
-        """Partition window segments into newly finalized segments and a provisional tail."""
-        finalize_cutoff = (
-            window_end_time
-            if is_final_flush
-            else max(0.0, window_end_time - self.settings.finalize_tail_seconds)
-        )
-
-        final_segments: List[TranscriptUpdate] = []
-        provisional_segments: List[Tuple[float, float, str]] = []
-        new_committed_time = committed_time
-
-        for seg in raw_segments:
-            abs_start = window_start_time + seg.start
-            abs_end = max(abs_start, window_start_time + seg.end)
-
-            # Skip segments already covered by previously finalized audio.
-            # A small 0.15s tolerance prevents boundary jitter from duplicating segments.
-            if abs_end <= committed_time + 0.15:
-                continue
-            if abs_start < committed_time - 0.10 and abs_end <= committed_time + 0.35:
-                continue
-
-            clamped_start = max(abs_start, committed_time)
-
-            if is_final_flush or abs_end <= finalize_cutoff:
-                final_segments.append(
-                    TranscriptUpdate(
-                        segment_id=f"seg-{uuid.uuid4().hex[:10]}",
-                        start_time=round(clamped_start, 2),
-                        end_time=round(abs_end, 2),
-                        text=seg.text,
-                        is_final=True,
-                        language=detected_language,
-                    )
-                )
-                new_committed_time = max(new_committed_time, abs_end)
-            elif seg.words and abs_start < finalize_cutoff:
-                # Split long uninterrupted segments at word boundaries so speech
-                # cannot fall off the left edge of the rolling window.
-                final_words: List[RawWord] = []
-                tail_words: List[RawWord] = []
-                for w in seg.words:
-                    w_abs_end = window_start_time + w.end
-                    if w_abs_end <= committed_time + 0.12:
-                        continue
-                    if w_abs_end <= finalize_cutoff:
-                        final_words.append(w)
-                    else:
-                        tail_words.append(w)
-
-                if final_words:
-                    final_text = "".join(w.word for w in final_words).strip()
-                    f_start = max(window_start_time + final_words[0].start, committed_time)
-                    f_end = max(f_start, window_start_time + final_words[-1].end)
-                    if final_text:
-                        final_segments.append(
-                            TranscriptUpdate(
-                                segment_id=f"seg-{uuid.uuid4().hex[:10]}",
-                                start_time=round(f_start, 2),
-                                end_time=round(f_end, 2),
-                                text=final_text,
-                                is_final=True,
-                                language=detected_language,
-                            )
-                        )
-                        new_committed_time = max(new_committed_time, f_end)
-
-                if tail_words:
-                    tail_text = "".join(w.word for w in tail_words).strip()
-                    t_start = max(window_start_time + tail_words[0].start, new_committed_time)
-                    t_end = max(t_start, window_start_time + tail_words[-1].end)
-                    if tail_text:
-                        provisional_segments.append((t_start, t_end, tail_text))
-            else:
-                provisional_segments.append((clamped_start, abs_end, seg.text))
-
-        partial_update: Optional[TranscriptUpdate] = None
-        if not is_final_flush and provisional_segments:
-            combined_text = " ".join(item[2] for item in provisional_segments).strip()
-            partial_update = TranscriptUpdate(
-                segment_id=partial_segment_id,
-                start_time=round(provisional_segments[0][0], 2),
-                end_time=round(provisional_segments[-1][1], 2),
-                text=combined_text,
-                is_final=False,
-                language=detected_language,
-            )
-
-        return TranscriptionPassResult(
-            final_segments=final_segments,
-            partial_segment=partial_update,
-            detected_language=detected_language,
-            processing_ms=round(processing_ms, 1),
-            audio_duration_seconds=round(audio_duration_seconds, 2),
-            new_committed_time=new_committed_time,
-        )

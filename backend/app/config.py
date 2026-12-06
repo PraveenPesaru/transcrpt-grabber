@@ -22,10 +22,10 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Primary ASR engine selection ("moonshine", "openai", or "faster_whisper" for rollback)
-    asr_engine: Literal["moonshine", "openai", "faster_whisper"] = Field(
+    # Primary ASR engine selection ("moonshine" or "openai")
+    asr_engine: Literal["moonshine", "openai"] = Field(
         default="moonshine",
-        description="ASR backend engine: moonshine (default), openai (live), or faster_whisper (rollback)",
+        description="ASR backend engine: moonshine (default) or openai (live)",
     )
     asr_language: str = Field(default="en", description="ASR language code (e.g. 'en')")
     asr_device: str = Field(default="cpu", description="Inference device (Moonshine runs on cpu)")
@@ -54,19 +54,6 @@ class Settings(BaseSettings):
         description="Optional custom cache directory for Moonshine models",
     )
 
-    # Faster-Whisper rollback settings
-    whisper_model: str = Field(default="small", description="Faster-Whisper model size or path")
-    whisper_device: str = Field(default="cpu", description="Inference device: cpu, cuda, or auto")
-    whisper_compute_type: str = Field(default="int8", description="CTranslate2 compute type")
-    whisper_language: Optional[str] = Field(
-        default=None,
-        description="Optional ISO language code (None for auto-detection)",
-    )
-    whisper_beam_size: int = Field(default=1, ge=1, le=10)
-    whisper_vad_filter: bool = Field(default=True)
-    whisper_word_timestamps: bool = Field(default=False)
-    whisper_cpu_threads: int = Field(default=0, ge=0, le=64)
-
     # OpenAI live transcription settings (used when engine="openai")
     openai_api_key: Optional[str] = Field(
         default=None,
@@ -88,10 +75,6 @@ class Settings(BaseSettings):
     # Audio & streaming pipeline settings
     target_sample_rate: int = Field(default=16000, ge=8000, le=48000)
     chunk_interval_ms: int = Field(default=250, ge=100, le=10000)
-    window_seconds: float = Field(default=12.0, ge=5.0, le=60.0)
-    finalize_tail_seconds: float = Field(default=2.5, ge=1.0, le=15.0)
-    context_overlap_seconds: float = Field(default=0.8, ge=0.0, le=5.0)
-    min_transcribe_seconds: float = Field(default=1.5, ge=0.3, le=10.0)
     max_queue_size: int = Field(default=16, ge=1, le=128)
     max_buffer_seconds: float = Field(default=60.0, ge=15.0, le=300.0)
 
@@ -121,14 +104,6 @@ class Settings(BaseSettings):
         stripped = value.strip()
         return stripped if stripped else None
 
-    @field_validator("whisper_language", mode="before")
-    @classmethod
-    def _empty_lang_to_none(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return None
-        stripped = value.strip()
-        return stripped if stripped else None
-
     @field_validator("openai_api_key", "openai_language", mode="before")
     @classmethod
     def _empty_openai_str_to_none(cls, value: Optional[str]) -> Optional[str]:
@@ -150,8 +125,6 @@ class Settings(BaseSettings):
     @property
     def active_model_name(self) -> str:
         """Return the active model name for the configured ASR engine."""
-        if self.asr_engine == "faster_whisper":
-            return self.whisper_model
         if self.asr_engine == "openai":
             return self.openai_transcription_model
         return self.asr_model
@@ -159,8 +132,6 @@ class Settings(BaseSettings):
     @property
     def active_device(self) -> str:
         """Return the active inference device."""
-        if self.asr_engine == "faster_whisper":
-            return self.whisper_device
         if self.asr_engine == "openai":
             return "cloud"
         return "cpu"
@@ -168,8 +139,6 @@ class Settings(BaseSettings):
     @property
     def active_language(self) -> Optional[str]:
         """Return the active language code."""
-        if self.asr_engine == "faster_whisper":
-            return self.whisper_language
         if self.asr_engine == "openai":
             return self.openai_language
         return self.asr_language

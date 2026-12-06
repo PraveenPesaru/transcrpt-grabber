@@ -45,7 +45,7 @@ async def handle_transcribe_websocket(
         websocket.query_params.get("engine") or session_manager.settings.asr_engine
     ).strip().lower()
 
-    if requested_engine not in ("moonshine", "openai", "faster_whisper"):
+    if requested_engine not in ("moonshine", "openai"):
         await _safe_send_json(
             websocket,
             {

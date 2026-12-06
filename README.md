@@ -1,13 +1,13 @@
 # Real-Time Meeting Transcriber
 
-A local, privacy-preserving web application that captures audio from a Microsoft Teams meeting browser tab and transcribes speech in near real time using **Faster-Whisper** — with no external APIs or API keys required.
+A web application that captures audio from a Microsoft Teams meeting browser tab and transcribes speech in near real time using **Moonshine Voice** (local) or **OpenAI Realtime** (`gpt-4o-transcribe`).
 
 ## Project Structure
 
 ```
 meeting-transcriber/
 ├── frontend/   # React + TypeScript + Vite UI & Web Audio PCM capture
-└── backend/    # FastAPI + Uvicorn + Faster-Whisper WebSocket server
+└── backend/    # FastAPI + Uvicorn + Moonshine Voice / OpenAI Realtime WebSocket server
 ```
 
 ## Prerequisites
@@ -29,7 +29,7 @@ copy .env.example .env
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Wait until the logs confirm the Faster-Whisper `small` model is loaded (or check `http://127.0.0.1:8000/health`).
+Wait until the logs confirm the ASR model is ready (or check `http://127.0.0.1:8000/health`).
 
 ### 2. Start the Frontend
 
@@ -55,7 +55,7 @@ Open `http://127.0.0.1:5173` in Chrome or Edge.
 
 ## Configuration
 
-See [backend/.env.example](backend/.env.example) for Whisper model (`WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE_TYPE`, `WHISPER_LANGUAGE`) and rolling-window settings, and [frontend/.env.example](frontend/.env.example) for WebSocket/API URLs.
+See [backend/.env.example](backend/.env.example) for ASR engine (`ASR_ENGINE`, `ASR_MODEL`, `OPENAI_API_KEY`) and streaming settings, and [frontend/.env.example](frontend/.env.example) for WebSocket/API URLs.
 
 ## Running Tests
 

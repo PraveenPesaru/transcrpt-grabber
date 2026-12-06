@@ -1,6 +1,4 @@
 import base64
-from dataclasses import dataclass
-from typing import Any, List, Tuple
 
 from fastapi.testclient import TestClient
 import numpy as np
@@ -8,36 +6,15 @@ import numpy as np
 from app.config import Settings
 from app.main import create_app
 from app.transcription_service import TranscriptionService
-
-
-@dataclass
-class FakeSeg:
-    start: float
-    end: float
-    text: str
-
-
-@dataclass
-class FakeInfo:
-    language: str = "en"
-
-
-class StubWhisperModel:
-    def transcribe(self, audio: np.ndarray, **kwargs: Any) -> Tuple[List[FakeSeg], FakeInfo]:
-        duration = len(audio) / 16000.0
-        if duration < 0.5:
-            return [], FakeInfo()
-        return [FakeSeg(0.1, min(1.0, duration), "Test meeting transcript.")], FakeInfo()
+from tests.test_moonshine_streaming import StubMoonshineTranscriber
 
 
 def _make_test_app():
     settings = Settings(
-        asr_engine="faster_whisper",
-        whisper_model="small",
-        min_transcribe_seconds=0.5,
-        finalize_tail_seconds=2.0,
+        asr_engine="moonshine",
+        asr_model="medium-streaming",
     )
-    service = TranscriptionService(settings=settings, model=StubWhisperModel())
+    service = TranscriptionService(settings=settings, transcriber=StubMoonshineTranscriber())
     return create_app(
         settings=settings,
         transcription_service=service,
@@ -58,7 +35,7 @@ def test_health_and_config_endpoints() -> None:
         cfg = client.get("/api/config")
         assert cfg.status_code == 200
         assert cfg.json()["sample_rate"] == 16000
-        assert cfg.json()["model_name"] == "small"
+        assert cfg.json()["model_name"] == "medium-streaming"
 
 
 def test_websocket_session_lifecycle_and_single_session_lock() -> None:
@@ -75,8 +52,8 @@ def test_websocket_session_lifecycle_and_single_session_lock() -> None:
                 assert err["type"] == "error"
                 assert err["code"] == "SESSION_BUSY"
 
-            # Send 1.0s of 16kHz PCM16 silence
-            pcm_bytes = np.zeros(16000, dtype="<i2").tobytes()
+            # Send 0.25s of 16kHz PCM16 silence -> partial
+            pcm_bytes = np.zeros(4000, dtype="<i2").tobytes()
             ws1.send_json(
                 {
                     "type": "audio_chunk",
@@ -91,7 +68,7 @@ def test_websocket_session_lifecycle_and_single_session_lock() -> None:
 
             partial = ws1.receive_json()
             assert partial["type"] == "transcript_partial"
-            assert partial["text"] == "Test meeting transcript."
+            assert partial["text"] == "Hello"
 
             ws1.send_json({"type": "session_stopping", "session_id": session_id})
 
