@@ -11,7 +11,6 @@ from pydantic import BaseModel
 from .config import Settings, get_settings
 from .openai_realtime import WsConnectFn
 from .session_manager import SessionManager
-from .transcription_service import TranscriptionService
 from .websocket_handler import handle_transcribe_websocket
 
 
@@ -19,7 +18,7 @@ class HealthResponse(BaseModel):
     """Response schema for GET /health."""
 
     status: str
-    engine: str = "moonshine"
+    engine: str = "openai"
     model_ready: bool
     model_name: str
     device: str
@@ -39,7 +38,7 @@ class EngineStatus(BaseModel):
 class ClientConfigResponse(BaseModel):
     """Safe, non-sensitive client configuration returned by GET /api/config."""
 
-    engine: str = "moonshine"
+    engine: str = "openai"
     sample_rate: int
     chunk_interval_ms: int
     audio_format: str
@@ -60,33 +59,22 @@ def configure_logging(level: str) -> None:
 
 def create_app(
     settings: Optional[Settings] = None,
-    transcription_service: Optional[TranscriptionService] = None,
-    load_model_on_startup: bool = True,
     openai_ws_connect: Optional[WsConnectFn] = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application."""
     app_settings = settings or get_settings()
     configure_logging(app_settings.log_level)
 
-    service = transcription_service or TranscriptionService(app_settings)
-    manager = SessionManager(app_settings, service, openai_ws_connect=openai_ws_connect)
+    manager = SessionManager(app_settings, openai_ws_connect=openai_ws_connect)
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI):
-        if load_model_on_startup and not service.is_ready and app_settings.asr_engine != "openai":
-            try:
-                service.load_model()
-            except Exception:
-                # Error is already logged and stored in service.load_error for /health and UI reporting
-                pass
         app_instance.state.settings = app_settings
-        app_instance.state.transcription_service = service
         app_instance.state.session_manager = manager
         try:
             yield
         finally:
             await manager.shutdown()
-            service.shutdown()
 
     app = FastAPI(
         title="Real-Time Meeting Transcriber",
@@ -105,25 +93,23 @@ def create_app(
     @app.get("/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
         return HealthResponse(
-            status="ok" if service.is_ready else "degraded",
-            engine="moonshine",
-            model_ready=service.is_ready,
-            model_name=app_settings.asr_model,
-            device=app_settings.asr_device,
-            compute_type="onnx-quantized",
+            status="ok" if app_settings.openai_configured else "degraded",
+            engine="openai",
+            model_ready=app_settings.openai_configured,
+            model_name=app_settings.openai_transcription_model,
+            device="cloud",
+            compute_type="realtime-ws",
             active_session=manager.has_active_session,
-            error=service.load_error,
+            error=(
+                None
+                if app_settings.openai_configured
+                else "OPENAI_API_KEY is not configured in backend/.env"
+            ),
         )
 
     @app.get("/api/config", response_model=ClientConfigResponse)
     async def client_config() -> ClientConfigResponse:
-        engine = "openai" if app_settings.asr_engine == "openai" else "moonshine"
         available_engines = {
-            "moonshine": EngineStatus(
-                available=service.is_ready,
-                model_name=app_settings.asr_model,
-                error=service.load_error,
-            ),
             "openai": EngineStatus(
                 available=app_settings.openai_configured,
                 model_name=app_settings.openai_transcription_model,
@@ -136,7 +122,7 @@ def create_app(
         }
 
         return ClientConfigResponse(
-            engine=engine,
+            engine="openai",
             sample_rate=app_settings.target_sample_rate,
             chunk_interval_ms=app_settings.chunk_interval_ms,
             audio_format="pcm_s16le",

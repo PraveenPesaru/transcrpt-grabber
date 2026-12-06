@@ -41,12 +41,12 @@ export function App(): React.ReactElement {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [clientConfig, setClientConfig] = useState<ClientConfig>({
-    engine: "moonshine",
+    engine: "openai",
     sample_rate: 16000,
     chunk_interval_ms: DEFAULT_CHUNK_INTERVAL_MS,
     audio_format: "pcm_s16le",
     channels: 1,
-    model_name: "medium-streaming",
+    model_name: "gpt-4o-transcribe",
     language: "en",
     max_queue_size: 16,
   });

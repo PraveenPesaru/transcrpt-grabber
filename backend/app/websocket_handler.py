@@ -45,7 +45,7 @@ async def handle_transcribe_websocket(
         websocket.query_params.get("engine") or session_manager.settings.asr_engine
     ).strip().lower()
 
-    if requested_engine not in ("moonshine", "openai"):
+    if requested_engine != "openai":
         await _safe_send_json(
             websocket,
             {
@@ -58,36 +58,17 @@ async def handle_transcribe_websocket(
         await websocket.close(code=1008)
         return
 
-    if requested_engine == "openai":
-        if not session_manager.settings.openai_configured:
-            await _safe_send_json(
-                websocket,
-                {
-                    "type": "error",
-                    "code": "OPENAI_NOT_CONFIGURED",
-                    "message": "OpenAI live transcription is not configured. Set OPENAI_API_KEY in backend/.env.",
-                    "recoverable": False,
-                },
-            )
-            await websocket.close(code=1008)
-            return
-    elif not session_manager.transcription_service.is_ready:
-        detail = session_manager.transcription_service.load_error
-        msg = (
-            f"Transcription model failed to load: {detail}"
-            if detail
-            else "Transcription model is not loaded yet."
-        )
+    if not session_manager.settings.openai_configured:
         await _safe_send_json(
             websocket,
             {
                 "type": "error",
-                "code": "MODEL_NOT_READY",
-                "message": msg,
+                "code": "OPENAI_NOT_CONFIGURED",
+                "message": "OpenAI live transcription is not configured. Set OPENAI_API_KEY in backend/.env.",
                 "recoverable": False,
             },
         )
-        await websocket.close(code=1013)
+        await websocket.close(code=1008)
         return
 
     async def send_json(payload: dict) -> None:

@@ -1,13 +1,13 @@
 # Real-Time Meeting Transcriber
 
-A web application that captures audio from a Microsoft Teams meeting browser tab and transcribes speech in near real time using **Moonshine Voice** (local) or **OpenAI Realtime** (`gpt-4o-transcribe`).
+A web application that captures audio from a Microsoft Teams meeting browser tab and transcribes speech in near real time using **OpenAI Realtime** (`gpt-4o-transcribe`).
 
 ## Project Structure
 
 ```
 meeting-transcriber/
 ├── frontend/   # React + TypeScript + Vite UI & Web Audio PCM capture
-└── backend/    # FastAPI + Uvicorn + Moonshine Voice / OpenAI Realtime WebSocket server
+└── backend/    # FastAPI + Uvicorn + OpenAI Realtime WebSocket server
 ```
 
 ## Prerequisites
@@ -55,7 +55,7 @@ Open `http://127.0.0.1:5173` in Chrome or Edge.
 
 ## Configuration
 
-See [backend/.env.example](backend/.env.example) for ASR engine (`ASR_ENGINE`, `ASR_MODEL`, `OPENAI_API_KEY`) and streaming settings, and [frontend/.env.example](frontend/.env.example) for WebSocket/API URLs.
+See [backend/.env.example](backend/.env.example) for OpenAI configuration (`OPENAI_API_KEY`, `OPENAI_TRANSCRIPTION_MODEL`, `OPENAI_LANGUAGE`) and streaming settings, and [frontend/.env.example](frontend/.env.example) for WebSocket/API URLs.
 
 ## Running Tests
 

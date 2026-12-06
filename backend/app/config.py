@@ -7,12 +7,6 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-DEFAULT_KEYTERMS = (
-    "RAG,MCP,LLM,LangChain,LangGraph,FastAPI,Kubernetes,Terraform,"
-    "Azure AI Search,SQL Server,WPF,.NET"
-)
-
-
 class Settings(BaseSettings):
     """Backend configuration settings."""
 
@@ -22,46 +16,20 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Primary ASR engine selection ("moonshine" or "openai")
-    asr_engine: Literal["moonshine", "openai"] = Field(
-        default="moonshine",
-        description="ASR backend engine: moonshine (default) or openai (live)",
-    )
-    asr_language: str = Field(default="en", description="ASR language code (e.g. 'en')")
-    asr_device: str = Field(default="cpu", description="Inference device (Moonshine runs on cpu)")
-    asr_model: str = Field(
-        default="medium-streaming",
-        description="Moonshine model architecture (medium-streaming, small-streaming, base-streaming, tiny-streaming)",
-    )
-    asr_update_interval: float = Field(
-        default=0.4,
-        ge=0.1,
-        le=5.0,
-        description="Moonshine streaming update interval in seconds",
-    )
-    asr_keyterms: str = Field(
-        default=DEFAULT_KEYTERMS,
-        description="Comma-separated technical terms to bias Moonshine streaming decoder",
-    )
-    asr_keyterm_boost: Optional[float] = Field(
-        default=None,
-        ge=0.0,
-        le=20.0,
-        description="Optional Moonshine keyterm_boost strength",
-    )
-    asr_model_cache_dir: Optional[str] = Field(
-        default=None,
-        description="Optional custom cache directory for Moonshine models",
+    # ASR engine selection
+    asr_engine: Literal["openai"] = Field(
+        default="openai",
+        description="ASR backend engine (openai)",
     )
 
-    # OpenAI live transcription settings (used when engine="openai")
+    # OpenAI live transcription settings
     openai_api_key: Optional[str] = Field(
         default=None,
         description="OpenAI API key for Realtime live transcription",
     )
     openai_transcription_model: str = Field(
         default="gpt-4o-transcribe",
-        description="OpenAI live transcription model (e.g. gpt-4o-transcribe, gpt-4o-mini-transcribe, whisper-1)",
+        description="OpenAI live transcription model (e.g. gpt-4o-transcribe, gpt-4o-mini-transcribe)",
     )
     openai_realtime_url: str = Field(
         default="wss://api.openai.com/v1/realtime?intent=transcription",
@@ -84,26 +52,6 @@ class Settings(BaseSettings):
     cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
     log_level: str = Field(default="INFO")
 
-    @field_validator("asr_model", mode="before")
-    @classmethod
-    def _normalize_asr_model(cls, value: str) -> str:
-        return str(value).strip().lower().replace("_", "-")
-
-    @field_validator("asr_keyterm_boost", mode="before")
-    @classmethod
-    def _empty_boost_to_none(cls, value: Optional[str | float]) -> Optional[float]:
-        if value is None or (isinstance(value, str) and not value.strip()):
-            return None
-        return float(value)
-
-    @field_validator("asr_model_cache_dir", mode="before")
-    @classmethod
-    def _empty_cache_to_none(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return None
-        stripped = value.strip()
-        return stripped if stripped else None
-
     @field_validator("openai_api_key", "openai_language", mode="before")
     @classmethod
     def _empty_openai_str_to_none(cls, value: Optional[str]) -> Optional[str]:
@@ -118,30 +66,19 @@ class Settings(BaseSettings):
         return bool(self.openai_api_key and self.openai_api_key.strip())
 
     @property
-    def asr_keyterms_list(self) -> list[str]:
-        """Parse comma-separated technical key terms."""
-        return [term.strip() for term in self.asr_keyterms.split(",") if term.strip()]
-
-    @property
     def active_model_name(self) -> str:
         """Return the active model name for the configured ASR engine."""
-        if self.asr_engine == "openai":
-            return self.openai_transcription_model
-        return self.asr_model
+        return self.openai_transcription_model
 
     @property
     def active_device(self) -> str:
         """Return the active inference device."""
-        if self.asr_engine == "openai":
-            return "cloud"
-        return "cpu"
+        return "cloud"
 
     @property
     def active_language(self) -> Optional[str]:
         """Return the active language code."""
-        if self.asr_engine == "openai":
-            return self.openai_language
-        return self.asr_language
+        return self.openai_language
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -1,6 +1,6 @@
 # Meeting Transcriber Backend
 
-FastAPI backend for real-time meeting transcription using Moonshine Voice (local) or OpenAI Realtime.
+FastAPI backend for real-time meeting transcription using OpenAI Realtime.
 
 ## Setup
 
@@ -22,7 +22,7 @@ copy .env.example .env
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-On first startup with `ASR_ENGINE=moonshine`, Moonshine Voice downloads the configured model (default: `medium-streaming`) to the local cache. When using `ASR_ENGINE=openai`, set `OPENAI_API_KEY` in `backend/.env`.
+Set `OPENAI_API_KEY` in `backend/.env` before starting the server.
 
 ## Endpoints
 
@@ -83,8 +83,7 @@ On first startup with `ASR_ENGINE=moonshine`, Moonshine Voice downloads the conf
 ## Streaming Strategy
 
 - The frontend streams 16 kHz mono `pcm_s16le` audio every `CHUNK_INTERVAL_MS` (default 250 ms), avoiding container-header issues with partial WebM/Opus blobs.
-- For Moonshine Voice, the backend feeds chunks into a dedicated single-thread executor so inference never blocks the FastAPI event loop, bounded by `MAX_QUEUE_SIZE` and `MAX_BUFFER_SECONDS`.
-- For OpenAI Realtime, the backend relays audio chunks over a WebSocket connection to OpenAI and forwards partial/final transcript events back to the client.
+- The backend relays audio chunks over a WebSocket connection to OpenAI Realtime and forwards partial/final transcript events back to the client.
 
 ## Running Tests
 
