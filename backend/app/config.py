@@ -20,7 +20,6 @@ class Settings(BaseSettings):
     asr_engine: Literal["openai"] = Field(
         default="openai",
         description="ASR backend engine (openai)",
-        
     )
 
     # OpenAI live transcription settings
@@ -40,6 +39,13 @@ class Settings(BaseSettings):
         default="en",
         description="Optional ISO language code for OpenAI live transcription",
     )
+
+    # Turn detection tuning (shorter silence / lower threshold => text appears more often)
+    openai_vad_type: Literal["server_vad", "semantic_vad"] = Field(default="server_vad")
+    openai_vad_threshold: float = Field(default=0.4, ge=0.0, le=1.0)
+    openai_vad_silence_ms: int = Field(default=250, ge=100, le=2000)
+    openai_vad_prefix_padding_ms: int = Field(default=300, ge=0, le=2000)
+    openai_semantic_vad_eagerness: Literal["low", "medium", "high", "auto"] = Field(default="high")
 
     # Audio & streaming pipeline settings
     target_sample_rate: int = Field(default=16000, ge=8000, le=48000)
