@@ -34,6 +34,7 @@ export function App(): React.ReactElement {
   const [audioLevel, setAudioLevel] = useState(0);
   const [isCatchingUp, setIsCatchingUp] = useState(false);
 
+  const [viewMode, setViewMode] = useState<"grab" | "live">("live");
   const [finalSegments, setFinalSegments] = useState<TranscriptSegment[]>([]);
   const [partialSegment, setPartialSegment] = useState<TranscriptSegment | null>(
     null
@@ -120,6 +121,7 @@ export function App(): React.ReactElement {
         break;
 
       case "transcript_final": {
+        setViewMode("live");
         const segment: TranscriptSegment = {
           segmentId: msg.segment_id,
           startTime: msg.start_time,
@@ -142,6 +144,7 @@ export function App(): React.ReactElement {
       }
 
       case "transcript_partial":
+        setViewMode("live");
         if (!msg.text.trim()) {
           setPartialSegment(null);
         } else {
@@ -339,6 +342,7 @@ export function App(): React.ReactElement {
       };
     });
     setPartialSegment(null);
+    setViewMode("grab");
     setFinalSegments(converted);
     setMeetingTitle(payload.meetingTitle || "Teams Meeting");
     setErrorMessage(null);
@@ -356,14 +360,6 @@ export function App(): React.ReactElement {
     setSelectedEngine(engine);
     window.localStorage.setItem("liveEngine", engine);
   }, []);
-
-  const engineOptions: { id: LiveEngine; label: string; hint: string }[] = [
-    { id: "deepgram", label: "Deepgram Nova-3", hint: "Fastest: streams words as they are spoken" },
-    { id: "openai", label: "OpenAI", hint: "Transcribes in short segments (a few seconds behind)" },
-  ];
-  const selectedEngineStatus = clientConfig.available_engines?.[selectedEngine];
-  const engineUnavailable =
-    clientConfig.available_engines !== undefined && selectedEngineStatus?.available === false;
 
   const activeEngineModel =
     clientConfig.available_engines?.[selectedEngine]?.model_name ||
@@ -397,40 +393,11 @@ export function App(): React.ReactElement {
           modelName={activeEngineModel}
         />
 
-        <section className="engine-picker" aria-label="Transcription engine">
-          <label htmlFor="engine-select" className="engine-picker-label">
-            Transcription engine
-          </label>
-          <select
-            id="engine-select"
-            className="engine-picker-select"
-            value={selectedEngine}
-            disabled={captureStatus !== "Not Listening"}
-            onChange={(e) => handleEngineChange(e.target.value as LiveEngine)}
-          >
-            {engineOptions.map((opt) => {
-              const status = clientConfig.available_engines?.[opt.id];
-              const unavailable = status !== undefined && !status.available;
-              return (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                  {unavailable ? " (not configured)" : ""}
-                </option>
-              );
-            })}
-          </select>
-          <span className="engine-picker-hint">
-            {engineOptions.find((o) => o.id === selectedEngine)?.hint}
-          </span>
-          {engineUnavailable && (
-            <span className="engine-picker-warning" role="alert">
-              {selectedEngineStatus?.error ?? "This engine is not configured on the server."}
-            </span>
-          )}
-        </section>
-
         <TeamsTranscriptCapture
           captureStatus={captureStatus}
+          selectedEngine={selectedEngine}
+          availableEngines={clientConfig.available_engines}
+          onEngineChange={handleEngineChange}
           onStartLiveTranscription={handleStartLiveFromTeams}
           onStopLiveTranscription={handleStopLiveFromTeams}
           onGrabbedTranscript={handleGrabbedTranscript}
@@ -464,6 +431,7 @@ export function App(): React.ReactElement {
           finalSegments={finalSegments}
           partialSegment={partialSegment}
           isCatchingUp={isCatchingUp}
+          viewMode={viewMode}
           statusText={transcriptStatusText}
           meetingTitle={meetingTitle}
           isCompleted={captureStatus === "Not Listening"}

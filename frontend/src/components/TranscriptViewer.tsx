@@ -4,12 +4,14 @@ import {
   buildTranscriptExport,
   triggerArtifactDownload,
 } from "../services/transcriptExport";
+import { renderRichText } from "../services/richText";
 import { formatDuration } from "./StatusIndicator";
 
 interface TranscriptViewerProps {
   finalSegments: TranscriptSegment[];
   partialSegment: TranscriptSegment | null;
   isCatchingUp: boolean;
+  viewMode?: "grab" | "live";
   statusText?: string;
   meetingTitle?: string;
   isCompleted?: boolean;
@@ -38,33 +40,88 @@ export function formatTranscriptForExport(
   return lines.join("\n");
 }
 
+function segmentTime(seg: TranscriptSegment): string | null {
+  return seg.hasTimestamp !== false
+    ? seg.timestampLabel || formatDuration(seg.startTime)
+    : null;
+}
+
+function speakerColor(name: string): string {
+  const palette = ["#5b5fc7", "#0f766e", "#b45309", "#be185d", "#1d4ed8", "#7c3aed", "#15803d", "#c2410c"];
+  let h = 0;
+  for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return palette[h % palette.length];
+}
+
+function groupBySpeakerAndTime(segs: TranscriptSegment[]) {
+  const groups: {
+    speaker: string | null;
+    time: string | null;
+    items: TranscriptSegment[];
+  }[] = [];
+  for (const seg of segs) {
+    const speaker = seg.speaker ?? null;
+    const time = segmentTime(seg);
+    const last = groups[groups.length - 1];
+    if (last && last.speaker === speaker && last.time === time) {
+      last.items.push(seg);
+    } else {
+      groups.push({ speaker, time, items: [seg] });
+    }
+  }
+  return groups;
+}
+
+function speakerInitials(name: string): string {
+  const parts = name.replace(/[^\p{L}\p{N}\s]/gu, "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
 export const TranscriptViewer: React.FC<TranscriptViewerProps> = ({
   finalSegments,
   partialSegment,
   isCatchingUp,
+  viewMode = "live",
   statusText = "Ready",
   meetingTitle = "Meeting Transcript",
   isCompleted = true,
   onStatusChange,
   onClearTranscript,
 }) => {
-  const [autoScroll, setAutoScroll] = useState(true);
+  const [autoScroll, setAutoScroll] = useState(viewMode !== "grab");
   const [copied, setCopied] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("txt");
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportWarning, setExportWarning] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevViewModeRef = useRef(viewMode);
 
   const hasContent =
     finalSegments.length > 0 || Boolean(partialSegment && partialSegment.text.trim());
 
   useEffect(() => {
-    if (autoScroll && scrollContainerRef.current) {
+    if (prevViewModeRef.current !== viewMode) {
+      prevViewModeRef.current = viewMode;
+      if (viewMode === "grab") {
+        setAutoScroll(false);
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = 0;
+        }
+      } else {
+        setAutoScroll(true);
+      }
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (autoScroll && prevViewModeRef.current === viewMode && scrollContainerRef.current) {
       const el = scrollContainerRef.current;
       el.scrollTop = el.scrollHeight;
     }
-  }, [finalSegments, partialSegment, autoScroll]);
+  }, [finalSegments, partialSegment, autoScroll, viewMode]);
 
   const handleCopy = async () => {
     const text = formatTranscriptForExport(finalSegments, partialSegment);
@@ -240,59 +297,129 @@ export const TranscriptViewer: React.FC<TranscriptViewerProps> = ({
             <p>Transcript will appear here in real time once meeting audio is captured.</p>
           </div>
         ) : (
-          <div className="transcript-list">
-            {finalSegments.map((seg, idx) => {
-              const prev = idx > 0 ? finalSegments[idx - 1] : null;
-              const sameSpeakerContinuation =
-                Boolean(seg.speaker && prev?.speaker && seg.speaker === prev.speaker && !seg.timestampLabel);
-              const showTime = seg.hasTimestamp !== false && !sameSpeakerContinuation;
-              const showSpeaker = Boolean(seg.speaker) && !sameSpeakerContinuation;
-              const hasHeader = Boolean(showSpeaker || showTime || seg.language);
-              return (
-                <article
-                  key={seg.segmentId}
-                  className={`transcript-turn transcript-final${sameSpeakerContinuation ? " continuation" : ""}`}
-                >
-                  {hasHeader && (
-                    <header className="transcript-turn-header">
-                      {showSpeaker && (
-                        <span className="transcript-speaker">{seg.speaker}</span>
+          viewMode === "grab" ? (
+            <div className="transcript-list teams-style">
+              {groupBySpeakerAndTime(finalSegments).map((group) => {
+                const accent = group.speaker ? speakerColor(group.speaker) : "#2563eb";
+                const combinedText = group.items
+                  .map((seg) => seg.text.trim())
+                  .filter(Boolean)
+                  .join("\n\n");
+                return (
+                  <article key={group.items[0].segmentId} className="teams-block">
+                    {group.speaker ? (
+                      <span
+                        className="teams-avatar"
+                        style={{ background: accent }}
+                        aria-hidden="true"
+                      >
+                        {speakerInitials(group.speaker)}
+                      </span>
+                    ) : (
+                      <span className="teams-avatar-spacer" />
+                    )}
+                    <div className="teams-block-body">
+                      {(group.speaker || group.time) && (
+                        <header className="teams-entry-header">
+                          {group.speaker && (
+                            <span
+                              className="speaker-highlight-badge"
+                              style={{
+                                color: accent,
+                                borderColor: `${accent}40`,
+                                backgroundColor: `${accent}14`,
+                              }}
+                            >
+                              <strong className="teams-speaker">{group.speaker}</strong>
+                            </span>
+                          )}
+                          {group.time && (
+                            <strong className="timestamp-highlight-badge">
+                              {group.time}
+                            </strong>
+                          )}
+                        </header>
                       )}
-                      {showTime && (
-                        <span
-                          className="transcript-time"
-                          title={
-                            seg.timestampLabel
-                              ? seg.timestampLabel
-                              : `${seg.startTime.toFixed(1)}s - ${seg.endTime.toFixed(1)}s`
-                          }
+                      <div
+                        className="transcript-content-box"
+                        style={{ borderLeftColor: accent }}
+                      >
+                        <div className="teams-text">{renderRichText(combinedText)}</div>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="transcript-list live-style">
+              {groupBySpeakerAndTime(
+                finalSegments.map((seg) => ({
+                  ...seg,
+                  timestampLabel: formatDuration(seg.startTime),
+                  hasTimestamp: true,
+                }))
+              ).map((group) => {
+                const combinedText = group.items
+                  .map((seg) => seg.text.trim())
+                  .filter(Boolean)
+                  .join("\n\n");
+                const firstSeg = group.items[0];
+                const lastSeg = group.items[group.items.length - 1];
+                return (
+                  <article key={firstSeg.segmentId} className="live-card">
+                    <header className="live-entry-header">
+                      <div className="live-entry-meta">
+                        {group.speaker && (
+                          <span className="speaker-highlight-badge">
+                            <strong className="teams-speaker">{group.speaker}</strong>
+                          </span>
+                        )}
+                        <strong
+                          className="timestamp-highlight-badge"
+                          title={`${firstSeg.startTime.toFixed(1)}s - ${lastSeg.endTime.toFixed(1)}s`}
                         >
-                          {seg.timestampLabel || formatDuration(seg.startTime)}
+                          {group.time}
+                        </strong>
+                      </div>
+                      {firstSeg.language && (
+                        <span className="lang-tag">{firstSeg.language}</span>
+                      )}
+                    </header>
+                    <div className="transcript-content-box">
+                      <div className="live-text">{renderRichText(combinedText)}</div>
+                    </div>
+                  </article>
+                );
+              })}
+
+              {partialSegment && partialSegment.text.trim() && (
+                <article className="live-card live-partial" aria-live="polite">
+                  <header className="live-entry-header">
+                    <div className="live-entry-meta">
+                      {partialSegment.speaker && (
+                        <span className="speaker-highlight-badge">
+                          <strong className="teams-speaker">
+                            {partialSegment.speaker}
+                          </strong>
                         </span>
                       )}
-                      {seg.language && <span className="lang-tag">{seg.language}</span>}
-                    </header>
-                  )}
-                  <p className="transcript-turn-text">{seg.text}</p>
+                      <strong className="timestamp-highlight-badge partial">
+                        <span className="live-dot" aria-hidden="true" />
+                        {formatDuration(partialSegment.startTime)}
+                      </strong>
+                    </div>
+                    <span className="provisional-tag">Live</span>
+                  </header>
+                  <div className="transcript-content-box partial">
+                    <div className="live-text">
+                      {renderRichText(partialSegment.text)}
+                    </div>
+                  </div>
                 </article>
-              );
-            })}
-
-            {partialSegment && partialSegment.text.trim() && (
-              <article className="transcript-turn transcript-partial" aria-live="polite">
-                <header className="transcript-turn-header">
-                  {partialSegment.speaker && (
-                    <span className="transcript-speaker">{partialSegment.speaker}</span>
-                  )}
-                  <span className="transcript-time">
-                    {partialSegment.timestampLabel || formatDuration(partialSegment.startTime)}
-                  </span>
-                  <span className="provisional-tag">Provisional</span>
-                </header>
-                <p className="transcript-turn-text">{partialSegment.text}</p>
-              </article>
-            )}
-          </div>
+              )}
+            </div>
+          )
         )}
       </div>
     </section>

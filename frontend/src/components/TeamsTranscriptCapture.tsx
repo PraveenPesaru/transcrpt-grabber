@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   CaptureStatus,
+  EngineStatus,
   ExtractedTranscriptEntry,
+  LiveEngine,
 } from "../types/transcription";
 import { buildTranscriptBookmarkletSource } from "../services/teamsBookmarklet";
 
@@ -16,20 +18,32 @@ type CaptureTab = "live" | "grab";
 
 interface TeamsTranscriptCaptureProps {
   captureStatus: CaptureStatus;
+  selectedEngine: LiveEngine;
+  availableEngines?: Record<string, EngineStatus>;
+  onEngineChange: (engine: LiveEngine) => void;
   onStartLiveTranscription: () => Promise<void>;
   onStopLiveTranscription: () => Promise<void>;
   onGrabbedTranscript: (payload: GrabbedBookmarkletPayload) => void;
   onStatusChange?: (status: string) => void;
 }
 
+const ENGINE_OPTIONS: { id: LiveEngine; label: string; hint: string }[] = [
+  { id: "deepgram", label: "Deepgram Nova-3", hint: "Fastest: streams words as they are spoken" },
+  { id: "openai", label: "OpenAI", hint: "Transcribes in short segments (a few seconds behind)" },
+];
+
 export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
   captureStatus,
+  selectedEngine,
+  availableEngines,
+  onEngineChange,
   onStartLiveTranscription,
   onStopLiveTranscription,
   onGrabbedTranscript,
   onStatusChange,
 }) => {
   const [activeTab, setActiveTab] = useState<CaptureTab>("live");
+  const [showHowTo, setShowHowTo] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [bookmarkletCopied, setBookmarkletCopied] = useState(false);
 
@@ -50,6 +64,7 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
         const payload = JSON.parse(jsonStr) as GrabbedBookmarkletPayload;
         if (payload && Array.isArray(payload.entries) && payload.entries.length > 0) {
           onGrabbedTranscript(payload);
+          setShowHowTo(false);
           setError(null);
           onStatusChange?.(
             `Loaded ${payload.entries.length} entries from "${payload.meetingTitle}" into Transcript`
@@ -78,6 +93,7 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
         return;
       }
       onGrabbedTranscript(payload);
+      setShowHowTo(false);
       setError(null);
       onStatusChange?.(
         `Loaded ${payload.entries.length} entries from "${payload.meetingTitle}" into Transcript`
@@ -110,6 +126,9 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
 
   const isListening = captureStatus === "Listening";
   const isStopping = captureStatus === "Stopping";
+  const selectedEngineStatus = availableEngines?.[selectedEngine];
+  const engineUnavailable =
+    availableEngines !== undefined && selectedEngineStatus?.available === false;
 
   const handleCopyBookmarklet = async () => {
     try {
@@ -165,26 +184,60 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
           id="panel-live-transcription"
           role="tabpanel"
           aria-labelledby="tab-live-transcription"
-          className="teams-controls-row"
+          className="live-capture-panel"
         >
-          <div className="teams-control-group">
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void onStartLiveTranscription()}
+          <div className="engine-picker" aria-label="Transcription engine">
+            <label htmlFor="engine-select" className="engine-picker-label">
+              Transcription engine
+            </label>
+            <select
+              id="engine-select"
+              className="engine-picker-select"
+              value={selectedEngine}
               disabled={captureStatus !== "Not Listening"}
+              onChange={(e) => onEngineChange(e.target.value as LiveEngine)}
             >
-              {isListening ? "Live Transcribing..." : "Start Live Transcription"}
-            </button>
+              {ENGINE_OPTIONS.map((opt) => {
+                const status = availableEngines?.[opt.id];
+                const unavailable = status !== undefined && !status.available;
+                return (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                    {unavailable ? " (not configured)" : ""}
+                  </option>
+                );
+              })}
+            </select>
+            <span className="engine-picker-hint">
+              {ENGINE_OPTIONS.find((o) => o.id === selectedEngine)?.hint}
+            </span>
+            {engineUnavailable && (
+              <span className="engine-picker-warning" role="alert">
+                {selectedEngineStatus?.error ?? "This engine is not configured on the server."}
+              </span>
+            )}
+          </div>
 
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={() => void onStopLiveTranscription()}
-              disabled={!isListening || isStopping}
-            >
-              {isStopping ? "Stopping..." : "Stop Transcription"}
-            </button>
+          <div className="teams-controls-row">
+            <div className="teams-control-group">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void onStartLiveTranscription()}
+                disabled={captureStatus !== "Not Listening"}
+              >
+                {isListening ? "Live Transcribing..." : "Start Live Transcription"}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => void onStopLiveTranscription()}
+                disabled={!isListening || isStopping}
+              >
+                {isStopping ? "Stopping..." : "Stop Transcription"}
+              </button>
+            </div>
           </div>
         </div>
       ) : (
@@ -195,7 +248,7 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
           className="grab-howto-panel"
         >
           <div className="grab-howto-header">
-            <h3>How to Grab a Teams Transcript</h3>
+            <h3>Grab a Teams Transcript</h3>
             <div className="teams-control-group">
               <a
                 href={bookmarkletHref}
@@ -215,30 +268,47 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
               >
                 {bookmarkletCopied ? "Copied!" : "Copy Bookmarklet"}
               </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-expanded={showHowTo}
+                onClick={() => setShowHowTo((prev) => !prev)}
+              >
+                {showHowTo ? "Hide steps" : "Show steps"}
+              </button>
             </div>
           </div>
 
-          <ol className="grab-howto-steps">
-            <li>
-              Show your browser&apos;s bookmarks bar by pressing <code>Ctrl+Shift+B</code> (or{" "}
-              <code>Cmd+Shift+B</code> on Mac).
-            </li>
-            <li>
-              Drag the <strong>Grab Teams Transcript</strong> button above onto your bookmarks bar.
-              Alternatively, click <strong>Copy Bookmarklet</strong>, press <code>Ctrl+D</code> to
-              bookmark any page, click <strong>More...</strong>, and paste the copied code into the{" "}
-              <strong>URL</strong> field.
-            </li>
-            <li>
-              Open your Microsoft Teams meeting recap or Microsoft Stream recording tab and make sure
-              the <strong>Transcript</strong> panel is visible.
-            </li>
-            <li>
-              Click your <strong>Grab Teams Transcript</strong> bookmark. It will scroll and
-              collect the entire transcript automatically and load it into the{" "}
-              <strong>Transcript</strong> section below.
-            </li>
-          </ol>
+          {showHowTo && (
+            <ol className="grab-howto-steps">
+              <li>
+                Show your browser&apos;s bookmarks bar by pressing <code>Ctrl+Shift+B</code> (or{" "}
+                <code>Cmd+Shift+B</code> on Mac).
+              </li>
+              <li>
+                Drag the <strong>Grab Teams Transcript</strong> button above onto your bookmarks bar.
+                If you already have an older bookmarklet on your bar, right-click it &rarr;{" "}
+                <strong>Edit...</strong> and paste the code from <strong>Copy Bookmarklet</strong>{" "}
+                into its <strong>URL</strong> field (or delete the old one before dragging) so you
+                don&apos;t end up with duplicates. Alternatively, press <code>Ctrl+D</code> to
+                bookmark any page, click <strong>More...</strong>, and paste the copied code into the{" "}
+                <strong>URL</strong> field.
+              </li>
+              <li>
+                Open your Microsoft Teams meeting recap or Microsoft Stream recording tab and make sure
+                the <strong>Transcript</strong> panel is visible.
+              </li>
+              <li>
+                Click your <strong>Grab Teams Transcript</strong> bookmark. It will scroll and
+                collect the entire transcript automatically and load it into the{" "}
+                <strong>Transcript</strong> section below.
+              </li>
+              <li>
+                You can copy the transcript, click send to this page or close the popup to finish the
+                transcript copy feature.
+              </li>
+            </ol>
+          )}
 
           {bookmarkletCopied && (
             <p className="engine-hint">

@@ -18,7 +18,13 @@ export function buildTranscriptBookmarkletSource(
       speaker: string | null;
       timestamp: string | null;
       text: string;
+      header?: boolean;
     }
+
+    // Header-only item: "<Speaker name><spoken time e.g. 2 minutes 16 seconds><2:16>"
+    const HEADER_SR_RE =
+      /^(.{1,100}?)\s*(?:\d+\s+hours?\s*)?(?:\d+\s+minutes?\s*)?\d+\s+seconds?\s*((?:\d{1,2}:)?\d{1,2}:\d{2})$/i;
+    const HEADER_PLAIN_RE = /^([^.!?]{1,80}?)\s*((?:\d{1,2}:)?\d{1,2}:\d{2})$/;
 
     const findContainer = (): HTMLElement | null => {
       const selectors = [
@@ -109,6 +115,12 @@ export function buildTranscriptBookmarkletSource(
         return null;
       }
 
+      const hm = raw.match(HEADER_SR_RE) || raw.match(HEADER_PLAIN_RE);
+      if (hm) {
+        const name = norm(hm[1]);
+        if (name) return { speaker: name, timestamp: hm[2], text: "", header: true };
+      }
+
       const speakerEl = el.querySelector(
         '[data-tid*="speaker" i], [data-tid*="author" i], [class*="speaker" i], [class*="author" i], h3, h4, strong'
       );
@@ -168,12 +180,21 @@ export function buildTranscriptBookmarkletSource(
     const scroller = findScroller(container);
     const seen = new Set<string>();
     const entries: Entry[] = [];
+    let curSpeaker: string | null = null;
+    let curTime: string | null = null;
     const collect = (): number => {
       let added = 0;
       for (const item of getItems(container)) {
         const entry = parseItem(item);
         if (!entry) continue;
-        const key = `${(entry.timestamp || "").toLowerCase()}|${(entry.speaker || "").toLowerCase()}|${entry.text.toLowerCase()}`;
+        if (entry.header) {
+          curSpeaker = entry.speaker;
+          curTime = entry.timestamp;
+          continue;
+        }
+        if (!entry.speaker && curSpeaker) entry.speaker = curSpeaker;
+        if (!entry.timestamp && curTime) entry.timestamp = curTime;
+        const key = `${(entry.timestamp || "").toLowerCase()}|${entry.text.toLowerCase()}`;
         if (seen.has(key)) continue;
         seen.add(key);
         entries.push(entry);
@@ -191,20 +212,31 @@ export function buildTranscriptBookmarkletSource(
     collect();
 
     if (isScrollable) {
-      let idleBottom = 0;
-      for (let i = 0; i < 400; i += 1) {
+      let bottomHits = 0;
+      let stalls = 0;
+      let lastTop = -1;
+      let lastCount = entries.length;
+      let noNew = 0;
+      for (let i = 0; i < 300; i += 1) {
         const step = Math.max(120, Math.floor(scroller.clientHeight * 0.75));
         scroller.scrollTop = Math.min(scroller.scrollHeight, scroller.scrollTop + step);
         await sleep(220);
-        const added = collect();
+        collect();
         const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-        if (atBottom && added === 0) {
-          idleBottom += 1;
-          if (idleBottom >= 2) break;
-        } else {
-          idleBottom = 0;
-        }
+        // Stop as soon as the bottom has been reached a couple of times,
+        // regardless of whether the list keeps re-rendering items.
+        bottomHits = atBottom ? bottomHits + 1 : 0;
+        if (bottomHits >= 2) break;
+        // Stop if the scroll position stops moving.
+        stalls = scroller.scrollTop === lastTop ? stalls + 1 : 0;
+        lastTop = scroller.scrollTop;
+        if (stalls >= 3) break;
+        // Stop if many passes find nothing new.
+        noNew = entries.length === lastCount ? noNew + 1 : 0;
+        lastCount = entries.length;
+        if (noNew >= 12) break;
       }
+      scroller.scrollTop = 0;
     }
 
     if (entries.length === 0) {
@@ -231,7 +263,11 @@ export function buildTranscriptBookmarkletSource(
       copied = false;
     }
 
+    const existingBox = document.getElementById("tg-bookmarklet-box");
+    if (existingBox) existingBox.remove();
+
     const box = document.createElement("div");
+    box.id = "tg-bookmarklet-box";
     box.style.cssText =
       "position:fixed;bottom:20px;right:20px;z-index:999999;background:#0f172a;color:#fff;padding:14px 16px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.3);font-family:sans-serif;font-size:13px;max-width:380px;";
     const msg = document.createElement("div");
@@ -291,6 +327,8 @@ export function buildTranscriptBookmarkletSource(
         alert("Popup was blocked. Allow popups for this site, or switch to your app tab.");
         return;
       }
+
+      box.remove();
 
       // Also attempt postMessage in case the app tab is reused or hash is truncated
       const targetOrigin = new URL(targetAppUrl).origin;

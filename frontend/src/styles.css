@@ -29,31 +29,34 @@ body {
 }
 
 .app-shell {
-  max-width: 1120px;
+  max-width: 1320px;
+  min-height: 100vh;
   margin: 0 auto;
-  padding: 24px 20px 40px;
+  padding: 14px 20px 18px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 }
 
 .app-header h1 {
   margin: 0;
-  font-size: 1.75rem;
+  font-size: 1.35rem;
   font-weight: 700;
   letter-spacing: -0.02em;
 }
 
 .subtitle {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   color: var(--text-muted);
-  font-size: 0.95rem;
+  font-size: 0.85rem;
 }
 
 .app-main {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 }
 
 /* Status bar */
@@ -61,13 +64,13 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px 18px;
+  padding: 9px 14px;
   box-shadow: var(--shadow);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px;
 }
 
 .status-group {
@@ -312,18 +315,19 @@ body {
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  min-height: 420px;
-  max-height: 62vh;
+  flex: 1;
+  min-height: 520px;
+  max-height: calc(100vh - 180px);
 }
 
 .transcript-toolbar {
-  padding: 14px 18px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .transcript-title-group {
@@ -381,9 +385,10 @@ body {
 }
 
 .transcript-body {
-  padding: 18px;
+  padding: 20px;
   overflow-y: auto;
   flex: 1;
+  background: var(--surface-muted);
 }
 
 .transcript-empty {
@@ -480,33 +485,33 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 18px 20px;
+  padding: 12px 16px;
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
 }
 
 .teams-header,
 .settings-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .teams-header h2,
 .settings-header h2 {
-  margin: 0 0 4px;
-  font-size: 1.08rem;
+  margin: 0 0 2px;
+  font-size: 0.98rem;
 }
 
 .teams-subtitle,
 .settings-subtitle {
   margin: 0;
   color: var(--text-muted);
-  font-size: 0.9rem;
+  font-size: 0.82rem;
 }
 
 .teams-status-pill {
@@ -873,77 +878,6 @@ body {
   border-color: #fcd34d;
 }
 
-/* Clean Teams-style speaker turns without outer boxes */
-.transcript-list {
-  gap: 0;
-}
-
-.transcript-turn {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 0;
-  margin-top: 18px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-}
-
-.transcript-turn:first-child {
-  margin-top: 0;
-}
-
-.transcript-turn.continuation {
-  margin-top: 3px;
-}
-
-.transcript-turn.transcript-partial {
-  margin-top: 14px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: #fffbeb;
-  border: 1px dashed #fcd34d;
-}
-
-.transcript-turn-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.transcript-speaker {
-  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Inter, sans-serif;
-  font-size: 0.92rem;
-  font-weight: 600;
-  color: #1d4ed8;
-  background: #eff6ff;
-  padding: 2px 8px;
-  border-radius: 6px;
-}
-
-.transcript-time {
-  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Inter, sans-serif;
-  font-variant-numeric: tabular-nums;
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: #64748b;
-  letter-spacing: 0.01em;
-}
-
-.transcript-turn-text {
-  margin: 0;
-  font-size: 0.97rem;
-  line-height: 1.6;
-  color: var(--text);
-  white-space: pre-wrap;
-}
-
-.transcript-partial .transcript-turn-text {
-  color: #78350f;
-  font-style: italic;
-}
-
 /* Capture mode tabs & Grab Transcript how-to */
 .capture-tabs {
   display: inline-flex;
@@ -980,8 +914,8 @@ body {
 .grab-howto-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: 8px;
+  padding: 10px 12px;
   border-radius: 10px;
   background: var(--surface-muted);
   border: 1px solid var(--border);
@@ -992,22 +926,23 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .grab-howto-header h3 {
   margin: 0;
-  font-size: 0.98rem;
+  font-size: 0.9rem;
   color: var(--text);
 }
 
 .grab-howto-steps {
   margin: 0;
-  padding-left: 20px;
+  padding-left: 18px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  font-size: 0.9rem;
+  gap: 4px;
+  font-size: 0.82rem;
+  line-height: 1.4;
   color: var(--text);
 }
 
@@ -1019,14 +954,20 @@ body {
 }
 
 /* Transcription engine picker */
+.live-capture-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .engine-picker {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
   padding: 0.6rem 0.9rem;
-  margin-bottom: 0.75rem;
-  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
   border-radius: 8px;
 }
 .engine-picker-label {
@@ -1050,4 +991,290 @@ body {
   flex-basis: 100%;
   color: #b3261e;
   font-size: 0.9em;
+}
+
+/* ---- Highlighted speaker + timestamp header & content box ---- */
+.speaker-highlight-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: #e0e7ff;
+  border: 1px solid #c7d2fe;
+  color: #1e3a8a;
+  line-height: 1.25;
+}
+
+.teams-speaker {
+  font-family: "Segoe UI", -apple-system, Roboto, sans-serif;
+  font-weight: 800;
+  font-size: 0.94rem;
+  letter-spacing: -0.01em;
+  color: inherit;
+}
+
+.timestamp-highlight-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #1e293b;
+  color: #f8fafc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.timestamp-highlight-badge.partial {
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+}
+
+.transcript-content-box {
+  background: var(--surface);
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid var(--primary);
+  border-radius: 10px;
+  padding: 14px 20px;
+  margin-left: 16px;
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.05);
+}
+
+.transcript-content-box.partial {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  border-left: 4px solid #f59e0b;
+}
+
+/* ---- Teams-style (grabbed transcript) ---- */
+.transcript-list.teams-style {
+  gap: 18px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.teams-block {
+  display: flex;
+  gap: 14px;
+  padding: 2px 4px;
+}
+
+.teams-avatar,
+.teams-avatar-spacer {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.teams-avatar {
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.16);
+}
+
+.teams-block-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.teams-entry-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.teams-line {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.teams-line + .teams-line {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.teams-inline-time {
+  align-self: flex-start;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #1e40af;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.teams-text {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+/* ---- Live (listening) style ---- */
+.transcript-list.live-style {
+  gap: 14px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.live-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.live-entry-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.live-entry-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.live-text {
+  margin: 0;
+  font-size: 0.97rem;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.live-partial .live-text {
+  color: #78350f;
+  font-style: italic;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  animation: live-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* ---- Rich text formatting inside transcript boxes ---- */
+.rt-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1em;
+}
+
+.rt-paragraph {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rt-list {
+  margin: 2px 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rt-blockquote {
+  margin: 2px 0;
+  padding: 6px 12px;
+  border-left: 3px solid #94a3b8;
+  background: var(--surface-muted);
+  border-radius: 0 6px 6px 0;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.rt-bold {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.rt-italic {
+  font-style: italic;
+}
+
+.rt-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #0f172a;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.rt-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rt-link:hover {
+  color: var(--primary-hover);
+}
+
+.rt-mention {
+  font-weight: 600;
+  color: #4338ca;
+  background: #eef2ff;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.rt-callout {
+  display: inline-block;
+  font-weight: 700;
+  font-size: 0.8em;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+@media (max-width: 768px) {
+  .teams-block {
+    gap: 8px;
+  }
+
+  .transcript-content-box {
+    padding: 10px 12px;
+  }
 }
