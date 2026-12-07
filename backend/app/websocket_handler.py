@@ -10,7 +10,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 
 from .audio_processor import AudioDecodeError
-from .session_manager import SessionBusyError, SessionManager
+from .session_manager import SUPPORTED_ENGINES, SessionBusyError, SessionManager
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ async def handle_transcribe_websocket(
         websocket.query_params.get("engine") or session_manager.settings.asr_engine
     ).strip().lower()
 
-    if requested_engine != "openai":
+    if requested_engine not in SUPPORTED_ENGINES:
         await _safe_send_json(
             websocket,
             {
@@ -58,13 +58,15 @@ async def handle_transcribe_websocket(
         await websocket.close(code=1008)
         return
 
-    if not session_manager.settings.openai_configured:
+    if not session_manager.settings.engine_configured(requested_engine):
+        key_name = "DEEPGRAM_API_KEY" if requested_engine == "deepgram" else "OPENAI_API_KEY"
+        label = "Deepgram" if requested_engine == "deepgram" else "OpenAI"
         await _safe_send_json(
             websocket,
             {
                 "type": "error",
-                "code": "OPENAI_NOT_CONFIGURED",
-                "message": "OpenAI live transcription is not configured. Set OPENAI_API_KEY in backend/.env.",
+                "code": f"{requested_engine.upper()}_NOT_CONFIGURED",
+                "message": f"{label} live transcription is not configured. Set {key_name} in backend/.env.",
                 "recoverable": False,
             },
         )

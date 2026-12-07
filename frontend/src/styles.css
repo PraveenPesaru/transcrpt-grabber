@@ -1017,3 +1017,37 @@ body {
   border-radius: 4px;
   font-size: 0.84rem;
 }
+
+/* Transcription engine picker */
+.engine-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.6rem 0.9rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  border-radius: 8px;
+}
+.engine-picker-label {
+  font-weight: 600;
+}
+.engine-picker-select {
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  font: inherit;
+}
+.engine-picker-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.engine-picker-hint {
+  opacity: 0.75;
+  font-size: 0.9em;
+}
+.engine-picker-warning {
+  flex-basis: 100%;
+  color: #b3261e;
+  font-size: 0.9em;
+}

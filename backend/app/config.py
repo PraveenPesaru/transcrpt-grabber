@@ -17,9 +17,23 @@ class Settings(BaseSettings):
     )
 
     # ASR engine selection
-    asr_engine: Literal["openai"] = Field(
+    asr_engine: Literal["openai", "deepgram"] = Field(
         default="openai",
-        description="ASR backend engine (openai)",
+        description="Default ASR backend engine (openai | deepgram); the client can override per session",
+    )
+
+    # Deepgram live transcription settings
+    deepgram_api_key: Optional[str] = Field(
+        default=None,
+        description="Deepgram API key for streaming transcription",
+    )
+    deepgram_model: str = Field(default="nova-3")
+    deepgram_url: str = Field(default="wss://api.deepgram.com/v1/listen")
+    deepgram_language: Optional[str] = Field(default="en")
+    deepgram_endpointing_ms: int = Field(default=300, ge=10, le=5000)
+    deepgram_keyterms: str = Field(
+        default="",
+        description="Comma-separated domain terms to boost (Nova-3 keyterm prompting)",
     )
 
     # OpenAI live transcription settings
@@ -40,7 +54,14 @@ class Settings(BaseSettings):
         description="Optional ISO language code for OpenAI live transcription",
     )
 
-    # Turn detection tuning (shorter silence / lower threshold => text appears more often)
+    # Commit strategy. "client" = backend commits audio itself every few seconds (lowest
+    # latency for continuous meeting speech). "server_vad" = let OpenAI VAD decide turns.
+    openai_commit_mode: Literal["client", "server_vad"] = Field(default="client")
+    openai_commit_min_ms: int = Field(default=1200, ge=300, le=10000)
+    openai_commit_max_ms: int = Field(default=3500, ge=500, le=15000)
+    openai_commit_silence_rms: float = Field(default=0.01, ge=0.0, le=0.5)
+
+    # Turn detection tuning (only used when OPENAI_COMMIT_MODE=server_vad)
     openai_vad_type: Literal["server_vad", "semantic_vad"] = Field(default="server_vad")
     openai_vad_threshold: float = Field(default=0.4, ge=0.0, le=1.0)
     openai_vad_silence_ms: int = Field(default=250, ge=100, le=2000)
@@ -59,7 +80,9 @@ class Settings(BaseSettings):
     cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173,transcript-grab-production.up.railway.app")
     log_level: str = Field(default="INFO")
 
-    @field_validator("openai_api_key", "openai_language", mode="before")
+    @field_validator(
+        "openai_api_key", "openai_language", "deepgram_api_key", "deepgram_language", mode="before"
+    )
     @classmethod
     def _empty_openai_str_to_none(cls, value: Optional[str]) -> Optional[str]:
         if value is None:
@@ -73,9 +96,29 @@ class Settings(BaseSettings):
         return bool(self.openai_api_key and self.openai_api_key.strip())
 
     @property
+    def deepgram_configured(self) -> bool:
+        """Return True if a Deepgram API key is configured."""
+        return bool(self.deepgram_api_key and self.deepgram_api_key.strip())
+
+    @property
+    def deepgram_keyterm_list(self) -> list[str]:
+        """Parse comma-separated Deepgram keyterms."""
+        return [t.strip() for t in self.deepgram_keyterms.split(",") if t.strip()]
+
+    def engine_configured(self, engine: str) -> bool:
+        """Return True if the given engine has credentials configured."""
+        if engine == "deepgram":
+            return self.deepgram_configured
+        return self.openai_configured
+
+    def model_name_for(self, engine: str) -> str:
+        """Return the model name used by the given engine."""
+        return self.deepgram_model if engine == "deepgram" else self.openai_transcription_model
+
+    @property
     def active_model_name(self) -> str:
-        """Return the active model name for the configured ASR engine."""
-        return self.openai_transcription_model
+        """Return the active model name for the default ASR engine."""
+        return self.model_name_for(self.asr_engine)
 
     @property
     def active_device(self) -> str:
@@ -84,8 +127,8 @@ class Settings(BaseSettings):
 
     @property
     def active_language(self) -> Optional[str]:
-        """Return the active language code."""
-        return self.openai_language
+        """Return the active language code for the default engine."""
+        return self.deepgram_language if self.asr_engine == "deepgram" else self.openai_language
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -14,7 +14,7 @@ export interface TranscriptSegment {
   language?: string | null;
 }
 
-export type LiveEngine = "openai";
+export type LiveEngine = "openai" | "deepgram";
 
 export type TranscriptionMode = "grab" | "live";
 

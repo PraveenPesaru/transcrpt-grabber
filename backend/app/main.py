@@ -60,12 +60,17 @@ def configure_logging(level: str) -> None:
 def create_app(
     settings: Optional[Settings] = None,
     openai_ws_connect: Optional[WsConnectFn] = None,
+    deepgram_ws_connect: Optional[WsConnectFn] = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application."""
     app_settings = settings or get_settings()
     configure_logging(app_settings.log_level)
 
-    manager = SessionManager(app_settings, openai_ws_connect=openai_ws_connect)
+    manager = SessionManager(
+        app_settings,
+        openai_ws_connect=openai_ws_connect,
+        deepgram_ws_connect=deepgram_ws_connect,
+    )
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI):
@@ -90,39 +95,40 @@ def create_app(
         allow_headers=["*"],
     )
 
+    _KEY_NAMES = {"openai": "OPENAI_API_KEY", "deepgram": "DEEPGRAM_API_KEY"}
+
     @app.get("/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
+        engine = app_settings.asr_engine
+        ready = app_settings.engine_configured(engine)
         return HealthResponse(
-            status="ok" if app_settings.openai_configured else "degraded",
-            engine="openai",
-            model_ready=app_settings.openai_configured,
-            model_name=app_settings.openai_transcription_model,
+            status="ok" if ready else "degraded",
+            engine=engine,
+            model_ready=ready,
+            model_name=app_settings.model_name_for(engine),
             device="cloud",
             compute_type="realtime-ws",
             active_session=manager.has_active_session,
-            error=(
-                None
-                if app_settings.openai_configured
-                else "OPENAI_API_KEY is not configured in backend/.env"
-            ),
+            error=None if ready else f"{_KEY_NAMES[engine]} is not configured in backend/.env",
         )
 
     @app.get("/api/config", response_model=ClientConfigResponse)
     async def client_config() -> ClientConfigResponse:
         available_engines = {
-            "openai": EngineStatus(
-                available=app_settings.openai_configured,
-                model_name=app_settings.openai_transcription_model,
+            name: EngineStatus(
+                available=app_settings.engine_configured(name),
+                model_name=app_settings.model_name_for(name),
                 error=(
                     None
-                    if app_settings.openai_configured
-                    else "OPENAI_API_KEY is not configured in backend/.env"
+                    if app_settings.engine_configured(name)
+                    else f"{_KEY_NAMES[name]} is not configured in backend/.env"
                 ),
-            ),
+            )
+            for name in ("openai", "deepgram")
         }
 
         return ClientConfigResponse(
-            engine="openai",
+            engine=app_settings.asr_engine,
             sample_rate=app_settings.target_sample_rate,
             chunk_interval_ms=app_settings.chunk_interval_ms,
             audio_format="pcm_s16le",

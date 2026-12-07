@@ -1,16 +1,19 @@
-"""Single-session lifecycle management for OpenAI Realtime transcription."""
+"""Single-session lifecycle management for live transcription (OpenAI / Deepgram)."""
 
 import asyncio
 import logging
-from typing import Awaitable, Callable, Optional
+from typing import Awaitable, Callable, Optional, Union
 import uuid
 
 from .config import Settings
+from .deepgram_live import DeepgramLiveSession
 from .openai_realtime import OpenAIRealtimeSession, WsConnectFn
 
 logger = logging.getLogger(__name__)
 
 MessageCallback = Callable[[dict], Awaitable[None]]
+LiveSession = Union[OpenAIRealtimeSession, DeepgramLiveSession]
+SUPPORTED_ENGINES = ("openai", "deepgram")
 
 
 class SessionBusyError(RuntimeError):
@@ -24,11 +27,13 @@ class SessionManager:
         self,
         settings: Settings,
         openai_ws_connect: Optional[WsConnectFn] = None,
+        deepgram_ws_connect: Optional[WsConnectFn] = None,
     ) -> None:
         self.settings = settings
         self._openai_ws_connect = openai_ws_connect
+        self._deepgram_ws_connect = deepgram_ws_connect
         self._lock = asyncio.Lock()
-        self._active_session: Optional[OpenAIRealtimeSession] = None
+        self._active_session: Optional[LiveSession] = None
 
     @property
     def active_session_id(self) -> Optional[str]:
@@ -44,10 +49,10 @@ class SessionManager:
         self,
         send_message: MessageCallback,
         engine: Optional[str] = None,
-    ) -> OpenAIRealtimeSession:
-        """Create and start a new OpenAI session, raising SessionBusyError if one is active."""
+    ) -> LiveSession:
+        """Create and start a new live session for the chosen engine, raising SessionBusyError if one is active."""
         selected_engine = (engine or self.settings.asr_engine).strip().lower()
-        if selected_engine != "openai":
+        if selected_engine not in SUPPORTED_ENGINES:
             raise ValueError(f"Unsupported transcription engine: {selected_engine}")
 
         async with self._lock:
@@ -57,16 +62,25 @@ class SessionManager:
                     "Only one active meeting session is supported at a time."
                 )
             session_id = f"sess-{uuid.uuid4().hex[:12]}"
-            oai_session = OpenAIRealtimeSession(
-                session_id=session_id,
-                settings=self.settings,
-                send_message=send_message,
-                ws_connect=self._openai_ws_connect,
-            )
-            await oai_session.start()
-            self._active_session = oai_session
-            logger.info("Started OpenAI live transcription session %s", session_id)
-            return oai_session
+            session: LiveSession
+            if selected_engine == "deepgram":
+                session = DeepgramLiveSession(
+                    session_id=session_id,
+                    settings=self.settings,
+                    send_message=send_message,
+                    ws_connect=self._deepgram_ws_connect,
+                )
+            else:
+                session = OpenAIRealtimeSession(
+                    session_id=session_id,
+                    settings=self.settings,
+                    send_message=send_message,
+                    ws_connect=self._openai_ws_connect,
+                )
+            await session.start()
+            self._active_session = session
+            logger.info("Started %s live transcription session %s", selected_engine, session_id)
+            return session
 
     async def release_session(self, session_id: str) -> None:
         """Release the active session slot if it matches session_id."""
