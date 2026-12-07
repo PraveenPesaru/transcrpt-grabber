@@ -1,39 +1,39 @@
 @echo off
 setlocal
+cd /d "%~dp0"
 
-set "ROOT_DIR=%~dp0"
-set "BACKEND_DIR=%ROOT_DIR%backend"
-set "FRONTEND_DIR=%ROOT_DIR%frontend"
+set "BRANCH=dev"
+for /f "delims=" %%b in ('git rev-parse --abbrev-ref HEAD 2^>nul') do set "BRANCH=%%b"
 
-if not exist "%BACKEND_DIR%\.venv\Scripts\uvicorn.exe" (
-    echo [ERROR] Backend virtual environment not found at "%BACKEND_DIR%\.venv".
-    echo Run: cd meeting-transcriber\backend ^&^& python -m venv .venv ^&^& .venv\Scripts\pip install -r requirements.txt
+set "BE_ENV_CMD="
+if exist "backend\.env.%BRANCH%" (
+    set "BE_ENV_CMD=set APP_ENV=%BRANCH%&& "
+)
+
+set "FE_MODE_ARG="
+if exist "frontend\.env.%BRANCH%" (
+    set "FE_MODE_ARG= -- --mode %BRANCH%"
+)
+
+echo Starting Meeting Transcriber (%BRANCH% environment)...
+
+if not exist "backend\.venv\Scripts\python.exe" (
+    echo [ERROR] backend\.venv\Scripts\python.exe not found.
     pause
     exit /b 1
 )
 
-if not exist "%FRONTEND_DIR%\node_modules" (
-    echo [ERROR] Frontend node_modules not found at "%FRONTEND_DIR%\node_modules".
-    echo Run: cd meeting-transcriber\frontend ^&^& npm install
+if not exist "frontend\node_modules" (
+    echo [ERROR] frontend\node_modules not found. Run "npm install" in frontend\ first.
     pause
     exit /b 1
 )
 
-if not exist "%BACKEND_DIR%\.env" if exist "%BACKEND_DIR%\.env.example" (
-    copy "%BACKEND_DIR%\.env.example" "%BACKEND_DIR%\.env" >nul
-)
-
-if not exist "%FRONTEND_DIR%\.env" if exist "%FRONTEND_DIR%\.env.example" (
-    copy "%FRONTEND_DIR%\.env.example" "%FRONTEND_DIR%\.env" >nul
-)
-
-echo Starting Backend on http://127.0.0.1:8000 ...
-start "Meeting Transcriber - Backend" cmd /k "cd /d "%BACKEND_DIR%" && .venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000"
-
-echo Starting Frontend on http://127.0.0.1:5173 ...
-start "Meeting Transcriber - Frontend" cmd /k "cd /d "%FRONTEND_DIR%" && npm run dev"
+start "Meeting Transcriber - Backend (%BRANCH%)" cmd /k "cd /d "%~dp0backend" && %BE_ENV_CMD%.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000"
+start "Meeting Transcriber - Frontend (%BRANCH%)" cmd /k "cd /d "%~dp0frontend" && npm run dev%FE_MODE_ARG%"
 
 echo.
-echo Both servers are starting in separate windows.
-echo Open http://127.0.0.1:5173 in Chrome or Microsoft Edge once both are ready.
-endlocal
+echo Backend:  http://127.0.0.1:8000
+echo Frontend: http://localhost:5173
+echo.
+exit /b 0

@@ -23,6 +23,6 @@ dist/
 .DS_Store
 Thumbs.db
 
-# Model cache
+# Whisper model cache
 models/
 .cache/

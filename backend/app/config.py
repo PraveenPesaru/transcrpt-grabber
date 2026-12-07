@@ -8,6 +8,17 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _resolve_env_files() -> tuple[str, ...]:
+    """Return env file paths in load order based on ENV_FILE or APP_ENV."""
+    explicit = os.getenv("ENV_FILE", "").strip()
+    if explicit:
+        return (explicit,)
+    app_env = os.getenv("APP_ENV", "").strip()
+    if app_env:
+        return (".env", f".env.{app_env}")
+    return (".env",)
+
+
 class Settings(BaseSettings):
     """Backend configuration settings."""
 
