@@ -11,7 +11,6 @@ from pydantic import BaseModel
 from .config import Settings, get_settings
 from .openai_realtime import WsConnectFn
 from .session_manager import SessionManager
-from .transcription_service import TranscriptionService
 from .websocket_handler import handle_transcribe_websocket
 
 
@@ -19,7 +18,7 @@ class HealthResponse(BaseModel):
     """Response schema for GET /health."""
 
     status: str
-    engine: str = "moonshine"
+    engine: str = "openai"
     model_ready: bool
     model_name: str
     device: str
@@ -39,7 +38,7 @@ class EngineStatus(BaseModel):
 class ClientConfigResponse(BaseModel):
     """Safe, non-sensitive client configuration returned by GET /api/config."""
 
-    engine: str = "moonshine"
+    engine: str = "openai"
     sample_rate: int
     chunk_interval_ms: int
     audio_format: str
@@ -60,33 +59,27 @@ def configure_logging(level: str) -> None:
 
 def create_app(
     settings: Optional[Settings] = None,
-    transcription_service: Optional[TranscriptionService] = None,
-    load_model_on_startup: bool = True,
     openai_ws_connect: Optional[WsConnectFn] = None,
+    deepgram_ws_connect: Optional[WsConnectFn] = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application."""
     app_settings = settings or get_settings()
     configure_logging(app_settings.log_level)
 
-    service = transcription_service or TranscriptionService(app_settings)
-    manager = SessionManager(app_settings, service, openai_ws_connect=openai_ws_connect)
+    manager = SessionManager(
+        app_settings,
+        openai_ws_connect=openai_ws_connect,
+        deepgram_ws_connect=deepgram_ws_connect,
+    )
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI):
-        if load_model_on_startup and not service.is_ready and app_settings.asr_engine != "openai":
-            try:
-                service.load_model()
-            except Exception:
-                # Error is already logged and stored in service.load_error for /health and UI reporting
-                pass
         app_instance.state.settings = app_settings
-        app_instance.state.transcription_service = service
         app_instance.state.session_manager = manager
         try:
             yield
         finally:
             await manager.shutdown()
-            service.shutdown()
 
     app = FastAPI(
         title="Real-Time Meeting Transcriber",
@@ -102,71 +95,46 @@ def create_app(
         allow_headers=["*"],
     )
 
+    _KEY_NAMES = {"openai": "OPENAI_API_KEY", "deepgram": "DEEPGRAM_API_KEY"}
+
     @app.get("/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
-        engine = "faster_whisper" if service.uses_whisper else "moonshine"
+        engine = app_settings.asr_engine
+        ready = app_settings.engine_configured(engine)
         return HealthResponse(
-            status="ok" if service.is_ready else "degraded",
+            status="ok" if ready else "degraded",
             engine=engine,
-            model_ready=service.is_ready,
-            model_name=app_settings.whisper_model if service.uses_whisper else app_settings.asr_model,
-            device=app_settings.whisper_device if service.uses_whisper else app_settings.asr_device,
-            compute_type=(
-                app_settings.whisper_compute_type if service.uses_whisper else "onnx-quantized"
-            ),
+            model_ready=ready,
+            model_name=app_settings.model_name_for(engine),
+            device="cloud",
+            compute_type="realtime-ws",
             active_session=manager.has_active_session,
-            error=service.load_error,
+            error=None if ready else f"{_KEY_NAMES[engine]} is not configured in backend/.env",
         )
 
     @app.get("/api/config", response_model=ClientConfigResponse)
     async def client_config() -> ClientConfigResponse:
-        engine = (
-            "openai"
-            if app_settings.asr_engine == "openai"
-            else ("faster_whisper" if service.uses_whisper else "moonshine")
-        )
         available_engines = {
-            "moonshine": EngineStatus(
-                available=service.is_ready and not service.uses_whisper,
-                model_name=app_settings.asr_model,
-                error=service.load_error if not service.uses_whisper else None,
-            ),
-            "openai": EngineStatus(
-                available=app_settings.openai_configured,
-                model_name=app_settings.openai_transcription_model,
+            name: EngineStatus(
+                available=app_settings.engine_configured(name),
+                model_name=app_settings.model_name_for(name),
                 error=(
                     None
-                    if app_settings.openai_configured
-                    else "OPENAI_API_KEY is not configured in backend/.env"
+                    if app_settings.engine_configured(name)
+                    else f"{_KEY_NAMES[name]} is not configured in backend/.env"
                 ),
-            ),
-        }
-        if service.uses_whisper:
-            available_engines["faster_whisper"] = EngineStatus(
-                available=service.is_ready,
-                model_name=app_settings.whisper_model,
-                error=service.load_error,
             )
-
-        active_model = (
-            app_settings.whisper_model
-            if service.uses_whisper
-            else app_settings.active_model_name
-        )
-        active_lang = (
-            app_settings.whisper_language
-            if service.uses_whisper
-            else app_settings.active_language
-        )
+            for name in ("openai", "deepgram")
+        }
 
         return ClientConfigResponse(
-            engine=engine,
+            engine=app_settings.asr_engine,
             sample_rate=app_settings.target_sample_rate,
             chunk_interval_ms=app_settings.chunk_interval_ms,
             audio_format="pcm_s16le",
             channels=1,
-            model_name=active_model,
-            language=active_lang,
+            model_name=app_settings.active_model_name,
+            language=app_settings.active_language,
             max_queue_size=app_settings.max_queue_size,
             available_engines=available_engines,
         )

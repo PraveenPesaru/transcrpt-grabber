@@ -41,17 +41,20 @@ export function App(): React.ReactElement {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [clientConfig, setClientConfig] = useState<ClientConfig>({
-    engine: "moonshine",
+    engine: "openai",
     sample_rate: 16000,
     chunk_interval_ms: DEFAULT_CHUNK_INTERVAL_MS,
     audio_format: "pcm_s16le",
     channels: 1,
-    model_name: "medium-streaming",
+    model_name: "gpt-4o-transcribe",
     language: "en",
     max_queue_size: 16,
   });
 
-  const selectedEngine: LiveEngine = "openai";
+  const [selectedEngine, setSelectedEngine] = useState<LiveEngine>(() => {
+    const saved = window.localStorage.getItem("liveEngine");
+    return saved === "deepgram" || saved === "openai" ? saved : "openai";
+  });
   const [meetingTitle, setMeetingTitle] = useState<string>("Meeting Transcript");
   const [operationStatus, setOperationStatus] = useState<string>("Ready");
 
@@ -72,6 +75,10 @@ export function App(): React.ReactElement {
       .then((data: ClientConfig | null) => {
         if (!cancelled && data) {
           setClientConfig(data);
+          if (!window.localStorage.getItem("liveEngine")) {
+            const def = data.engine === "deepgram" ? "deepgram" : "openai";
+            setSelectedEngine(def);
+          }
         }
       })
       .catch(() => {
@@ -345,6 +352,19 @@ export function App(): React.ReactElement {
     await audioCaptureRef.current?.stop();
   }, []);
 
+  const handleEngineChange = useCallback((engine: LiveEngine) => {
+    setSelectedEngine(engine);
+    window.localStorage.setItem("liveEngine", engine);
+  }, []);
+
+  const engineOptions: { id: LiveEngine; label: string; hint: string }[] = [
+    { id: "deepgram", label: "Deepgram Nova-3", hint: "Fastest: streams words as they are spoken" },
+    { id: "openai", label: "OpenAI", hint: "Transcribes in short segments (a few seconds behind)" },
+  ];
+  const selectedEngineStatus = clientConfig.available_engines?.[selectedEngine];
+  const engineUnavailable =
+    clientConfig.available_engines !== undefined && selectedEngineStatus?.available === false;
+
   const activeEngineModel =
     clientConfig.available_engines?.[selectedEngine]?.model_name ||
     clientConfig.model_name;
@@ -362,7 +382,7 @@ export function App(): React.ReactElement {
         <div>
           <h1>Real-Time Meeting Transcriber</h1>
           <p className="subtitle">
-            OpenAI Realtime live transcription &amp; Microsoft Teams transcript capture
+            Live meeting transcription (Deepgram or OpenAI) &amp; Microsoft Teams transcript capture
           </p>
         </div>
       </header>
@@ -376,6 +396,38 @@ export function App(): React.ReactElement {
           isCatchingUp={isCatchingUp}
           modelName={activeEngineModel}
         />
+
+        <section className="engine-picker" aria-label="Transcription engine">
+          <label htmlFor="engine-select" className="engine-picker-label">
+            Transcription engine
+          </label>
+          <select
+            id="engine-select"
+            className="engine-picker-select"
+            value={selectedEngine}
+            disabled={captureStatus !== "Not Listening"}
+            onChange={(e) => handleEngineChange(e.target.value as LiveEngine)}
+          >
+            {engineOptions.map((opt) => {
+              const status = clientConfig.available_engines?.[opt.id];
+              const unavailable = status !== undefined && !status.available;
+              return (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                  {unavailable ? " (not configured)" : ""}
+                </option>
+              );
+            })}
+          </select>
+          <span className="engine-picker-hint">
+            {engineOptions.find((o) => o.id === selectedEngine)?.hint}
+          </span>
+          {engineUnavailable && (
+            <span className="engine-picker-warning" role="alert">
+              {selectedEngineStatus?.error ?? "This engine is not configured on the server."}
+            </span>
+          )}
+        </section>
 
         <TeamsTranscriptCapture
           captureStatus={captureStatus}

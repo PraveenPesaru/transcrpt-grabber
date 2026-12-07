@@ -21,6 +21,9 @@ WsConnectFn = Callable[..., Any]
 
 OPENAI_PCM_SAMPLE_RATE = 24000
 
+_COMMIT = object()  # queue sentinel: commit buffered audio
+_CLEAR = object()  # queue sentinel: discard buffered (silent) audio
+
 
 def resample_to_pcm16_24k(samples: np.ndarray, source_sample_rate: int) -> bytes:
     """Resample mono float32 audio to 24kHz 16-bit signed little-endian PCM bytes."""
@@ -69,6 +72,14 @@ class OpenAIRealtimeSession:
         self._closed = False
         self._completed_event = asyncio.Event()
         self._send_lock = asyncio.Lock()
+        self._audio_queue: asyncio.Queue[Any] = asyncio.Queue()
+        self._send_task: Optional[asyncio.Task[None]] = None
+
+        # Client-driven commit state (used when openai_commit_mode == "client").
+        self._client_commit = settings.openai_commit_mode == "client"
+        self._pending_seconds: float = 0.0
+        self._trailing_silence: float = 0.0
+        self._pending_voiced: bool = False
 
     async def start(self) -> None:
         """Open the upstream OpenAI Realtime WebSocket and configure transcription."""
@@ -103,12 +114,11 @@ class OpenAIRealtimeSession:
                             "rate": OPENAI_PCM_SAMPLE_RATE,
                         },
                         "transcription": transcription_cfg,
-                        "turn_detection": {
-                            "type": "server_vad",
-                            "threshold": 0.5,
-                            "prefix_padding_ms": 300,
-                            "silence_duration_ms": 500,
-                        },
+                        "turn_detection": (
+                            None
+                            if self._client_commit
+                            else self._turn_detection_config()
+                        ),
                     }
                 },
             },
@@ -117,6 +127,22 @@ class OpenAIRealtimeSession:
         self._recv_task = asyncio.create_task(
             self._receive_loop(), name=f"openai-recv-{self.session_id}"
         )
+        self._send_task = asyncio.create_task(
+            self._send_loop(), name=f"openai-send-{self.session_id}"
+        )
+
+    def _turn_detection_config(self) -> dict[str, Any]:
+        if self.settings.openai_vad_type == "semantic_vad":
+            return {
+                "type": "semantic_vad",
+                "eagerness": self.settings.openai_semantic_vad_eagerness,
+            }
+        return {
+            "type": "server_vad",
+            "threshold": self.settings.openai_vad_threshold,
+            "prefix_padding_ms": self.settings.openai_vad_prefix_padding_ms,
+            "silence_duration_ms": self.settings.openai_vad_silence_ms,
+        }
 
     def ingest_audio(
         self,
@@ -143,8 +169,52 @@ class OpenAIRealtimeSession:
         self._total_audio_seconds += duration
         pcm24k = resample_to_pcm16_24k(samples, self.settings.target_sample_rate)
         if pcm24k:
-            asyncio.create_task(self._send_audio_bytes(pcm24k))
+            # Single ordered queue; a sender task drains it so chunks never reorder.
+            self._audio_queue.put_nowait(pcm24k)
+            if self._client_commit:
+                self._maybe_commit(samples, duration)
         return duration
+
+    def _maybe_commit(self, samples: np.ndarray, duration: float) -> None:
+        """Cut the stream into short segments so text keeps flowing during continuous speech."""
+        rms = float(np.sqrt(np.mean(np.square(samples)))) if len(samples) else 0.0
+        voiced = rms >= self.settings.openai_commit_silence_rms
+        self._pending_seconds += duration
+        if voiced:
+            self._pending_voiced = True
+            self._trailing_silence = 0.0
+        else:
+            self._trailing_silence += duration
+
+        min_s = self.settings.openai_commit_min_ms / 1000.0
+        max_s = self.settings.openai_commit_max_ms / 1000.0
+        at_pause = self._trailing_silence > 0.0 and self._pending_seconds >= min_s
+        if not (at_pause or self._pending_seconds >= max_s):
+            return
+
+        # Pure silence is dropped rather than transcribed (avoids hallucinated text).
+        self._audio_queue.put_nowait(_COMMIT if self._pending_voiced else _CLEAR)
+        self._pending_seconds = 0.0
+        self._trailing_silence = 0.0
+        self._pending_voiced = False
+
+    async def _send_loop(self) -> None:
+        while True:
+            item = await self._audio_queue.get()
+            if item is _COMMIT or item is _CLEAR:
+                await self._send_event(
+                    "input_audio_buffer.commit" if item is _COMMIT else "input_audio_buffer.clear"
+                )
+            else:
+                await self._send_audio_bytes(item)
+
+    async def _send_event(self, event_type: str) -> None:
+        async with self._send_lock:
+            if self._ws is not None and not self._closed:
+                try:
+                    await self._ws.send(json.dumps({"type": event_type}))
+                except Exception as exc:
+                    logger.warning("OpenAI %s failed in %s: %s", event_type, self.session_id, exc)
 
     async def _send_audio_bytes(self, pcm24k: bytes) -> None:
         if self._ws is None or self._closed:
@@ -268,12 +338,18 @@ class OpenAIRealtimeSession:
         if self._ws is not None:
             self._completed_event.clear()
             try:
-                async with self._send_lock:
-                    await self._ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
-                try:
-                    await asyncio.wait_for(self._completed_event.wait(), timeout=2.0)
-                except asyncio.TimeoutError:
-                    pass
+                # Let queued audio go out before committing the buffer.
+                drain_deadline = time.monotonic() + 2.0
+                while not self._audio_queue.empty() and time.monotonic() < drain_deadline:
+                    await asyncio.sleep(0.02)
+                # In client mode, only commit if unsent speech remains (empty commits error).
+                if not self._client_commit or self._pending_voiced:
+                    async with self._send_lock:
+                        await self._ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
+                    try:
+                        await asyncio.wait_for(self._completed_event.wait(), timeout=3.0)
+                    except asyncio.TimeoutError:
+                        pass
             except Exception:
                 pass
 
@@ -301,9 +377,10 @@ class OpenAIRealtimeSession:
                 pass
             self._ws = None
 
-        if self._recv_task is not None and not self._recv_task.done():
-            self._recv_task.cancel()
-            try:
-                await self._recv_task
-            except asyncio.CancelledError:
-                pass
+        for task in (self._send_task, self._recv_task):
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass

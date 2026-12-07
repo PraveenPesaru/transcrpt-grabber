@@ -8,7 +8,6 @@ import numpy as np
 
 from app.config import Settings
 from app.main import create_app
-from app.transcription_service import TranscriptionService
 
 
 class FakeOpenAIWebSocket:
@@ -60,12 +59,7 @@ class FakeOpenAIWebSocket:
 
 def test_openai_not_configured_returns_clear_error() -> None:
     settings = Settings(asr_engine="openai", openai_api_key=None)
-    service = TranscriptionService(settings=settings)
-    app = create_app(
-        settings=settings,
-        transcription_service=service,
-        load_model_on_startup=False,
-    )
+    app = create_app(settings=settings)
     with TestClient(app) as client:
         cfg = client.get("/api/config").json()
         assert cfg["available_engines"]["openai"]["available"] is False
@@ -85,16 +79,14 @@ def test_openai_live_transcription_streaming_and_flush() -> None:
         return fake_ws
 
     settings = Settings(
-        asr_engine="moonshine",
+        asr_engine="openai",
         openai_api_key="sk-test-key",
         openai_transcription_model="gpt-4o-transcribe",
         openai_language="en",
+        openai_commit_mode="server_vad",
     )
-    service = TranscriptionService(settings=settings)
     app = create_app(
         settings=settings,
-        transcription_service=service,
-        load_model_on_startup=False,
         openai_ws_connect=fake_connect,
     )
 
@@ -139,3 +131,35 @@ def test_openai_live_transcription_streaming_and_flush() -> None:
             final_msg = next(m for m in messages if m["type"] == "transcript_final")
             assert final_msg["text"] == "Hello Teams meeting"
             assert messages[-1]["type"] == "session_completed"
+
+
+def test_client_commit_cuts_continuous_speech_and_skips_silence() -> None:
+    import asyncio
+
+    from app.openai_realtime import OpenAIRealtimeSession, _CLEAR, _COMMIT
+
+    async def run() -> None:
+        settings = Settings(openai_api_key="sk-test-key")  # default: client commit mode
+        loud = (np.random.randn(4000) * 0.1).astype(np.float32)  # 0.25s @ 16kHz
+        quiet = np.zeros(4000, dtype=np.float32)
+
+        # Continuous speech with no pause is still cut roughly every max interval.
+        s = OpenAIRealtimeSession("t1", settings, None)
+        for _ in range(30):  # 7.5s
+            s._maybe_commit(loud, 0.25)
+        assert s._audio_queue.qsize() == 2
+
+        # A pause after min length commits early.
+        s = OpenAIRealtimeSession("t2", settings, None)
+        for _ in range(6):
+            s._maybe_commit(loud, 0.25)
+        s._maybe_commit(quiet, 0.25)
+        assert s._audio_queue.get_nowait() is _COMMIT
+
+        # Pure silence is cleared, never transcribed.
+        s = OpenAIRealtimeSession("t3", settings, None)
+        for _ in range(6):
+            s._maybe_commit(quiet, 0.25)
+        assert s._audio_queue.get_nowait() is _CLEAR
+
+    asyncio.run(run())
