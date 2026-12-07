@@ -1,5 +1,6 @@
 """Application configuration loaded from environment variables."""
 
+import os
 from functools import lru_cache
 from typing import Literal, Optional
 
@@ -13,11 +14,22 @@ DEFAULT_KEYTERMS = (
 )
 
 
+def _resolve_env_files() -> tuple[str, ...]:
+    """Return env file paths in load order based on ENV_FILE or APP_ENV."""
+    explicit = os.getenv("ENV_FILE", "").strip()
+    if explicit:
+        return (explicit,)
+    app_env = os.getenv("APP_ENV", "").strip()
+    if app_env:
+        return (".env", f".env.{app_env}")
+    return (".env",)
+
+
 class Settings(BaseSettings):
     """Backend configuration settings."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_resolve_env_files(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -183,4 +195,4 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Return cached application settings."""
-    return Settings()
+    return Settings(_env_file=_resolve_env_files())
