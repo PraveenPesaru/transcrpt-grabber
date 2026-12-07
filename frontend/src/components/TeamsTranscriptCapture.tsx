@@ -27,9 +27,9 @@ interface TeamsTranscriptCaptureProps {
   onStatusChange?: (status: string) => void;
 }
 
-const ENGINE_OPTIONS: { id: LiveEngine; label: string; hint: string }[] = [
-  { id: "deepgram", label: "Deepgram Nova-3", hint: "Fastest: streams words as they are spoken" },
-  { id: "openai", label: "OpenAI", hint: "Transcribes in short segments (a few seconds behind)" },
+const ENGINE_OPTIONS: { id: LiveEngine; label: string }[] = [
+  { id: "deepgram", label: "Deepgram Nova-3" },
+  { id: "openai", label: "OpenAI" },
 ];
 
 export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
@@ -133,9 +133,18 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
   const handleCopyBookmarklet = async () => {
     try {
       await navigator.clipboard.writeText(bookmarkletHref);
+      const originalTitle = document.title;
+      document.title = "Grab Teams Transcript";
       setBookmarkletCopied(true);
-      onStatusChange?.("Bookmarklet copied — press Ctrl+D, edit bookmark URL, and paste");
-      window.setTimeout(() => setBookmarkletCopied(false), 3000);
+      onStatusChange?.(
+        "Bookmarklet copied — press Ctrl+D, keep Name as Grab Teams Transcript, and paste into URL"
+      );
+      window.setTimeout(() => {
+        setBookmarkletCopied(false);
+        if (document.title === "Grab Teams Transcript") {
+          document.title = originalTitle;
+        }
+      }, 5000);
     } catch {
       setError("Could not copy bookmarklet to clipboard.");
     }
@@ -143,16 +152,7 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
 
   return (
     <section className="teams-panel" aria-label="Teams Transcript Capture">
-      <div className="teams-header">
-        <div>
-          <h2>Teams Transcript Capture</h2>
-          <p className="teams-subtitle">
-            {activeTab === "live"
-              ? "Click Start Live Transcription, select your Microsoft Teams tab, and check Share tab audio."
-              : "Follow the steps below to grab an existing transcript from Microsoft Teams or Stream."}
-          </p>
-        </div>
-
+      <div className="capture-tabs-bar">
         <div className="capture-tabs" role="tablist" aria-label="Capture mode">
           <button
             type="button"
@@ -179,16 +179,27 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
         </div>
       </div>
 
+      <div className="teams-header">
+        <div>
+          <h2>Teams Transcript Capture</h2>
+          <p className="teams-subtitle">
+            {activeTab === "live"
+              ? "Click Start, select your Microsoft Teams tab, and check Share tab audio."
+              : "Follow the steps below to grab an existing transcript from Microsoft Teams or Stream."}
+          </p>
+        </div>
+      </div>
+
       {activeTab === "live" ? (
         <div
           id="panel-live-transcription"
           role="tabpanel"
           aria-labelledby="tab-live-transcription"
-          className="live-capture-panel"
+          className="live-capture-row"
         >
-          <div className="engine-picker" aria-label="Transcription engine">
+          <div className="engine-picker" aria-label="Engine">
             <label htmlFor="engine-select" className="engine-picker-label">
-              Transcription engine
+              Engine
             </label>
             <select
               id="engine-select"
@@ -208,37 +219,33 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
                 );
               })}
             </select>
-            <span className="engine-picker-hint">
-              {ENGINE_OPTIONS.find((o) => o.id === selectedEngine)?.hint}
+          </div>
+
+          <div className="teams-control-group">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => void onStartLiveTranscription()}
+              disabled={captureStatus !== "Not Listening"}
+            >
+              {isListening ? "Listening..." : "Start"}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => void onStopLiveTranscription()}
+              disabled={!isListening || isStopping}
+            >
+              {isStopping ? "Stopping..." : "Stop"}
+            </button>
+          </div>
+
+          {engineUnavailable && (
+            <span className="engine-picker-warning" role="alert">
+              {selectedEngineStatus?.error ?? "This engine is not configured on the server."}
             </span>
-            {engineUnavailable && (
-              <span className="engine-picker-warning" role="alert">
-                {selectedEngineStatus?.error ?? "This engine is not configured on the server."}
-              </span>
-            )}
-          </div>
-
-          <div className="teams-controls-row">
-            <div className="teams-control-group">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void onStartLiveTranscription()}
-                disabled={captureStatus !== "Not Listening"}
-              >
-                {isListening ? "Live Transcribing..." : "Start Live Transcription"}
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={() => void onStopLiveTranscription()}
-                disabled={!isListening || isStopping}
-              >
-                {isStopping ? "Stopping..." : "Stop Transcription"}
-              </button>
-            </div>
-          </div>
+          )}
         </div>
       ) : (
         <div
@@ -257,17 +264,11 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
                   e.preventDefault();
                   void handleCopyBookmarklet();
                 }}
-                title="Drag this link to your bookmarks bar (Ctrl+Shift+B to show it), or click Copy Bookmarklet"
+                title="Drag this button to your bookmarks bar, or click it to copy the bookmarklet"
               >
-                Grab Teams Transcript
+                {bookmarkletCopied ? "Copied! Press Ctrl+D" : "Grab Teams Transcript"}
               </a>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => void handleCopyBookmarklet()}
-              >
-                {bookmarkletCopied ? "Copied!" : "Copy Bookmarklet"}
-              </button>
+              <span className="engine-picker-hint">Drag to bookmarks bar or click to copy</span>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -286,13 +287,11 @@ export const TeamsTranscriptCapture: React.FC<TeamsTranscriptCaptureProps> = ({
                 <code>Cmd+Shift+B</code> on Mac).
               </li>
               <li>
-                Drag the <strong>Grab Teams Transcript</strong> button above onto your bookmarks bar.
-                If you already have an older bookmarklet on your bar, right-click it &rarr;{" "}
-                <strong>Edit...</strong> and paste the code from <strong>Copy Bookmarklet</strong>{" "}
-                into its <strong>URL</strong> field (or delete the old one before dragging) so you
-                don&apos;t end up with duplicates. Alternatively, press <code>Ctrl+D</code> to
-                bookmark any page, click <strong>More...</strong>, and paste the copied code into the{" "}
-                <strong>URL</strong> field.
+                Drag the <strong>Grab Teams Transcript</strong> button above onto your bookmarks bar
+                (if you already have an older one, right-click it &rarr; <strong>Edit...</strong>{" "}
+                and paste the new code into <strong>URL</strong>, or delete the old one first). Or{" "}
+                <strong>click</strong> the button to copy it, press <code>Ctrl+D</code>, click{" "}
+                <strong>More...</strong>, and paste into the <strong>URL</strong> field.
               </li>
               <li>
                 Open your Microsoft Teams meeting recap or Microsoft Stream recording tab and make sure

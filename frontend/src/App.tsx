@@ -375,12 +375,12 @@ export function App(): React.ReactElement {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div>
-          <h1>Real-Time Meeting Transcriber</h1>
-          <p className="subtitle">
+        <h1>Real-Time Meeting Transcriber</h1>
+        <p className="subtitle">
+          <sub>
             Live meeting transcription (Deepgram or OpenAI) &amp; Microsoft Teams transcript capture
-          </p>
-        </div>
+          </sub>
+        </p>
       </header>
 
       <main className="app-main">

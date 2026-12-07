@@ -273,7 +273,7 @@ export function buildTranscriptBookmarkletSource(
     const msg = document.createElement("div");
     msg.textContent = copied
       ? `Copied ${entries.length} transcript lines to clipboard.`
-      : `Collected ${entries.length} transcript lines. Click Copy or Send to App.`;
+      : `Collected ${entries.length} transcript lines. Click Copy or Show transcript in app.`;
     msg.style.marginBottom = "10px";
     const row = document.createElement("div");
     row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
@@ -302,7 +302,7 @@ export function buildTranscriptBookmarkletSource(
     };
 
     const returnBtn = document.createElement("button");
-    returnBtn.textContent = "Send to App & Return";
+    returnBtn.textContent = "Show transcript in app";
     returnBtn.style.cssText =
       "padding:6px 10px;border:none;border-radius:6px;background:#16a34a;color:#fff;cursor:pointer;font-weight:600;";
     returnBtn.onclick = () => {
@@ -322,10 +322,15 @@ export function buildTranscriptBookmarkletSource(
       const baseUrl = targetAppUrl.split("#")[0];
       const destUrl = encoded.length < 180000 ? `${baseUrl}#tg=${encoded}` : baseUrl;
 
-      const appWin = window.open(destUrl, "_blank");
+      const appWin = window.open(destUrl, "meeting-transcriber-app");
       if (!appWin) {
         alert("Popup was blocked. Allow popups for this site, or switch to your app tab.");
         return;
+      }
+      try {
+        appWin.focus();
+      } catch {
+        // ignore focus errors
       }
 
       box.remove();

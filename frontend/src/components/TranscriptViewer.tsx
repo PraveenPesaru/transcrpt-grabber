@@ -103,24 +103,26 @@ export const TranscriptViewer: React.FC<TranscriptViewerProps> = ({
     finalSegments.length > 0 || Boolean(partialSegment && partialSegment.text.trim());
 
   useEffect(() => {
-    if (prevViewModeRef.current !== viewMode) {
-      prevViewModeRef.current = viewMode;
-      if (viewMode === "grab") {
-        setAutoScroll(false);
-        if (scrollContainerRef.current) {
-          scrollContainerRef.current.scrollTop = 0;
-        }
-      } else {
-        setAutoScroll(true);
+    if (viewMode === "grab") {
+      setAutoScroll(false);
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
       }
+    } else {
+      setAutoScroll(true);
     }
   }, [viewMode]);
 
   useEffect(() => {
-    if (autoScroll && prevViewModeRef.current === viewMode && scrollContainerRef.current) {
-      const el = scrollContainerRef.current;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    if (viewMode === "grab" && !autoScroll) {
+      el.scrollTop = 0;
+    } else if (autoScroll && (viewMode === "live" || prevViewModeRef.current === "grab")) {
       el.scrollTop = el.scrollHeight;
     }
+    prevViewModeRef.current = viewMode;
   }, [finalSegments, partialSegment, autoScroll, viewMode]);
 
   const handleCopy = async () => {
