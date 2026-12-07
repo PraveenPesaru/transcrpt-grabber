@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     asr_engine: Literal["openai"] = Field(
         default="openai",
         description="ASR backend engine (openai)",
+        
     )
 
     # OpenAI live transcription settings
